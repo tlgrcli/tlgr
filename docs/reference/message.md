@@ -532,7 +532,7 @@ tlgr message list <CHAT> [OPTIONS]
 | `--reactions/--no-reactions` | flag | `True` | Include reactions. |
 | `--reverse` | flag |  | Oldest first. |
 | `--saved-peer` | chat |  | In Saved Messages: one origin. |
-| `--scheduled` | flag |  | List the scheduled drawer. |
+| `--scheduled` | flag |  | List the whole scheduled drawer, by send time. |
 | `--sender` | flag |  | Include sender info and admin rank. |
 | `--since` | datetime |  | Only messages after this time. |
 | `--topic` | msg-id |  | Only this topic / thread. |

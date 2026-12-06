@@ -110,6 +110,20 @@ codes documented in `AGENT.md` are the public API.
 
 ### Fixed
 
+- **The scheduled drawer is read whole, and `get --scheduled` finds its
+  messages** (#71). `message list --scheduled` stopped at the first message
+  whose id broke date order, so a drawer filled out of date order came back
+  cut short (23 of 38, or 1 with `--reverse`), `-n` had no effect and the
+  cursor returned the same page forever. `message get --scheduled` looked the
+  id up in the ordinary history and always answered `NOT_FOUND`. Telethon's
+  `iter_messages(scheduled=True)` applies history's id-order stop rule to a
+  reply the server sorts by send time, and its ids path ignores `scheduled`.
+  Both now use `messages.getScheduledHistory` / `getScheduledMessages`
+  directly: the list is the whole drawer (at most 100) in one page, newest
+  send time first (`--reverse` for oldest), with `--since`, `--until`,
+  `--after-id` and `--before-id` applied locally. `message search
+  --scheduled` filters the same drawer.
+
 - **`tlgr daemon restart` completes, and the stopped daemon exits.** With a
   `tlgr watch` (or any `events.watch` stream) attached, a stop drained for
   the config's `drain_seconds` (30s) instead of the `--grace` the client

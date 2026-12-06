@@ -153,6 +153,43 @@ async def _fetch(
     return out
 
 
+async def _scheduled_raw(ctx: OpContext, peer: Any, *, ids: list[int] | None = None) -> list[Any]:
+    """The scheduled drawer, read with the requests that actually serve it.
+
+    Not `iter_messages(scheduled=True)`: Telethon sends
+    `messages.getScheduledHistory` but then applies history's stop rule (ids
+    must keep falling) to a reply the server sorts by *date*, so a drawer
+    filled out of date order comes back cut short; and its ids path ignores
+    `scheduled` and looks in the ordinary history instead (#71). The drawer
+    is one reply with no offset, so it is read whole.
+    """
+    from telethon.tl.functions import messages as fn
+
+    client = _client(ctx)
+    if ids:
+        reply = await client(fn.GetScheduledMessagesRequest(peer=peer, id=list(ids)))
+    else:
+        reply = await client(fn.GetScheduledHistoryRequest(peer=peer, hash=0))
+    return [
+        m
+        for m in (getattr(reply, "messages", None) or [])
+        if m is not None and type(m).__name__ != "MessageEmpty"
+    ]
+
+
+async def _scheduled(
+    ctx: OpContext, peer: Any, *, chat_id: int, ids: list[int] | None = None
+) -> list[Message]:
+    """`_scheduled_raw` as models, newest send time first."""
+    items = [
+        message_to_model(raw, chat_id=chat_id) for raw in await _scheduled_raw(ctx, peer, ids=ids)
+    ]
+    items.sort(key=lambda m: (m.date_unix, m.id), reverse=True)
+    for message in items:
+        message.scheduled = True
+    return items
+
+
 # ---------------------------------------------------------------------------
 # message send
 # ---------------------------------------------------------------------------
@@ -722,7 +759,9 @@ class ListReq(Request):
         str | None, opt("--type", metavar="FILTER", help="Media filter; 'pinned' is the pin list.")
     ] = None
     unread: Annotated[bool, opt("--unread", help="Only messages after the unread divider.")] = False
-    scheduled: Annotated[bool, opt("--scheduled", help="List the scheduled drawer.")] = False
+    scheduled: Annotated[
+        bool, opt("--scheduled", help="List the whole scheduled drawer, by send time.")
+    ] = False
     saved_peer: Annotated[
         PeerRef | None,
         opt("--saved-peer", metavar="CHAT", kind="peer", help="In Saved Messages: one origin."),
@@ -768,6 +807,9 @@ async def list_messages(ctx: OpContext, req: ListReq) -> Page[Message]:
     if req.personal_channel is not None:
         return await _personal_channel(ctx, req, limit)
 
+    if req.scheduled:
+        return await _list_scheduled(ctx, req, peer, chat_id)
+
     explicit = _ids(tuple(req.ids)) if req.ids else []
     if explicit:
         items = await _fetch(ctx, peer, chat_id=chat_id, limit=len(explicit), ids=explicit)
@@ -778,7 +820,6 @@ async def list_messages(ctx: OpContext, req: ListReq) -> Page[Message]:
         "offset_id": int(offsets.get("offset_id", 0)),
         "add_offset": int(offsets.get("add_offset", 0)),
         "reverse": req.reverse,
-        "scheduled": req.scheduled,
     }
     if offsets.get("min_id"):
         kwargs["min_id"] = int(offsets["min_id"])
@@ -801,9 +842,6 @@ async def list_messages(ctx: OpContext, req: ListReq) -> Page[Message]:
         floor = parse_dt(req.since)
         cutoff = to_unix(floor) or 0
         items = [m for m in items if m.date_unix >= cutoff]
-    if req.scheduled:
-        for message in items:
-            message.scheduled = True
     if req.delivery:
         await _annotate_delivery(ctx, peer, items)
     if req.sender:
@@ -820,6 +858,35 @@ async def list_messages(ctx: OpContext, req: ListReq) -> Page[Message]:
         limit=limit,
         has_more=None if items else False,
     )
+
+
+async def _list_scheduled(ctx: OpContext, req: ListReq, peer: Any, chat_id: int) -> Page[Message]:
+    """The whole scheduled drawer as one page, ordered by send time.
+
+    Telegram caps a drawer at 100 messages and serves it in one reply with no
+    offset, so there is no second page to point a cursor at. The history
+    filters that still mean something are applied here: the time window
+    (by send time) and the id bounds.
+    """
+    explicit = _ids(tuple(req.ids)) if req.ids else None
+    items = await _scheduled(ctx, peer, chat_id=chat_id, ids=explicit)
+    if req.since:
+        floor = to_unix(parse_dt(req.since)) or 0
+        items = [m for m in items if m.date_unix >= floor]
+    when = req.date or req.until
+    if when:
+        ceiling = to_unix(parse_dt(when)) or 0
+        items = [m for m in items if m.date_unix < ceiling]
+    if req.after_id is not None:
+        items = [m for m in items if m.id > req.after_id]
+    if req.before_id is not None:
+        items = [m for m in items if m.id < req.before_id]
+    if req.reverse:
+        items.reverse()
+    if req.sender:
+        await _attach_senders(ctx, items)
+    _project(items, media=req.media, reactions=req.reactions, entities=req.entities)
+    return Page(items=items, has_more=False, total=len(items))
 
 
 def _project(items: list[Message], *, media: bool, reactions: bool, entities: bool) -> None:
@@ -994,11 +1061,12 @@ async def search(ctx: OpContext, req: SearchReq) -> Page[Message]:
 
     if req.count or req.calendar or req.position is not None:
         return await _search_meta(ctx, req, peer, chat_id, query)
+    if req.scheduled:
+        return await _search_scheduled(ctx, req, peer, chat_id, query)
 
     kwargs: dict[str, Any] = {
         "search": query or None,
         "reverse": req.reverse,
-        "scheduled": req.scheduled,
         "offset_id": int(state.get("offset_id", 0)),
         "add_offset": int(state.get("add_offset", 0)),
     }
@@ -1038,6 +1106,38 @@ async def search(ctx: OpContext, req: SearchReq) -> Page[Message]:
         limit=limit,
         has_more=None if items else False,
     )
+
+
+async def _search_scheduled(
+    ctx: OpContext, req: SearchReq, peer: Any, chat_id: int, query: str
+) -> Page[Message]:
+    """`message search --scheduled`: the drawer read whole, filtered here.
+
+    `messages.search` does not look in the scheduled drawer, and a drawer holds
+    at most 100 messages, so the filters that apply to it run locally.
+    """
+    if req.from_user is not None or req.type or req.topic is not None:
+        ctx.warn("--from, --type and --topic are not applied to the scheduled drawer")
+    explicit = _ids(tuple(req.ids)) if req.ids else None
+    items = await _scheduled(ctx, peer, chat_id=chat_id, ids=explicit)
+    if query:
+        needle = query.lower()
+        items = [m for m in items if needle in (m.text or "").lower()]
+    if req.since:
+        floor = to_unix(parse_dt(req.since)) or 0
+        items = [m for m in items if m.date_unix >= floor]
+    if req.until:
+        ceiling = to_unix(parse_dt(req.until)) or 0
+        items = [m for m in items if m.date_unix < ceiling]
+    if req.min_id is not None:
+        items = [m for m in items if m.id > req.min_id]
+    if req.max_id is not None:
+        items = [m for m in items if m.id < req.max_id]
+    if req.regex:
+        items = _regex_filter(items, req.regex, len(items))
+    if req.reverse:
+        items.reverse()
+    return Page(items=items, has_more=False, total=len(items))
 
 
 def _regex_filter(items: list[Message], pattern: str, limit: int) -> list[Message]:
@@ -1162,16 +1262,20 @@ async def get(ctx: OpContext, req: GetReq) -> Message:
             "--rich", "messages.getRichMessage needs layer 229 and the pinned Telethon is 227"
         )
 
-    found = await _fetch(
-        ctx, peer, chat_id=chat_id, limit=1, ids=[req.msg_id], scheduled=req.scheduled
-    )
+    if req.scheduled:
+        found = await _scheduled(ctx, peer, chat_id=chat_id, ids=[req.msg_id])
+    else:
+        found = await _fetch(ctx, peer, chat_id=chat_id, limit=1, ids=[req.msg_id])
     if not found or not found[0].id:
         raise NotFoundError(f"message {req.msg_id} is not in that chat, or was deleted")
     message = found[0]
     message.scheduled = req.scheduled
 
     raw = None
-    if req.raw or req.full or req.vcard_out:
+    if (req.raw or req.full or req.vcard_out) and req.scheduled:
+        raws = await _scheduled_raw(ctx, peer, ids=[req.msg_id])
+        raw = raws[0] if raws else None
+    elif req.raw or req.full or req.vcard_out:
         async for item in client.iter_messages(peer, ids=[req.msg_id]):
             raw = item
             break

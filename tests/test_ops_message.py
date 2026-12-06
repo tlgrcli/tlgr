@@ -416,6 +416,91 @@ class TestPinAndRead:
         assert [item["id"] for item in page["result"]] == [105, 104]
 
 
+class TestScheduledDrawer:
+    """#71: the drawer is served by date, and ids and dates are unrelated.
+
+    Two batches scheduled one after the other, whose send times interleave:
+    a daily 08:00 run first (lower ids), then a daily 06:30 run (higher ids).
+    Telethon's history iterator stopped at the first id that broke its order.
+    """
+
+    @pytest.fixture
+    async def drawer(self, live_daemon, client, in_thread, history):
+        sent: dict[str, int] = {}
+        for batch, hour in (("a", "08:00"), ("b", "06:30")):
+            for day in range(1, 5):
+                text = f"{batch}{day}"
+                out = await result(
+                    client,
+                    in_thread,
+                    "message.send",
+                    {"chat": "@alice", "text": text, "schedule": f"2099-01-0{day}T{hour}:00Z"},
+                )
+                sent[text] = out["id"]
+        return sent
+
+    async def test_list_returns_the_whole_drawer_by_send_time(self, client, in_thread, drawer):
+        page = await call(client, in_thread, "message.list", {"chat": "@alice", "scheduled": True})
+        texts = [item["text"] for item in page["result"]]
+        assert texts == ["a4", "b4", "a3", "b3", "a2", "b2", "a1", "b1"]
+        assert all(item["scheduled"] for item in page["result"])
+        assert page["page"]["has_more"] is False
+
+    async def test_reverse_is_oldest_send_time_first(self, client, in_thread, drawer):
+        page = await call(
+            client,
+            in_thread,
+            "message.list",
+            {"chat": "@alice", "scheduled": True, "reverse": True},
+        )
+        assert [item["text"] for item in page["result"]][:3] == ["b1", "a1", "b2"]
+        assert len(page["result"]) == 8
+
+    async def test_the_time_window_applies_to_send_time(self, client, in_thread, drawer):
+        page = await call(
+            client,
+            in_thread,
+            "message.list",
+            {
+                "chat": "@alice",
+                "scheduled": True,
+                "since": "2099-01-02T00:00:00Z",
+                "until": "2099-01-03T00:00:00Z",
+            },
+        )
+        assert [item["text"] for item in page["result"]] == ["a2", "b2"]
+
+    async def test_the_ordinary_history_is_not_mixed_in(self, client, in_thread, drawer):
+        page = await call(client, in_thread, "message.list", {"chat": "@alice"})
+        assert [item["id"] for item in page["result"]] == [105, 104, 103, 102, 101]
+
+    async def test_get_finds_a_scheduled_message(self, client, in_thread, drawer):
+        out = await result(
+            client,
+            in_thread,
+            "message.get",
+            {"chat": "@alice", "msg_id": drawer["b3"], "scheduled": True},
+        )
+        assert out["text"] == "b3"
+        assert out["scheduled"] is True
+
+    async def test_get_does_not_answer_from_the_history(self, client, in_thread, drawer):
+        with pytest.raises(Exception) as caught:
+            await result(
+                client,
+                in_thread,
+                "message.get",
+                {"chat": "@alice", "msg_id": 103, "scheduled": True},
+            )
+        assert classify(caught.value).exit_code == EXIT_NOT_FOUND
+
+    async def test_search_looks_in_the_drawer(self, client, in_thread, drawer):
+        page = await call(
+            client, in_thread, "message.search", {"chat": "@alice", "query": "b", "scheduled": True}
+        )
+        assert [item["text"] for item in page["result"]] == ["b4", "b3", "b2", "b1"]
+
+
 class TestSmallSurfaces:
     async def test_a_private_chat_has_no_message_link(
         self, live_daemon, client, in_thread, history

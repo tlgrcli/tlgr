@@ -1595,6 +1595,7 @@ class FakeTelegramClient:
         message.silent = bool(getattr(request, "silent", False))
         if getattr(request, "schedule_date", None) is not None:
             message._scheduled = True
+            message.date = request.schedule_date
         return message
 
     def _raw_SendMessageRequest(self, request: Any) -> types.Updates:
@@ -1680,6 +1681,24 @@ class FakeTelegramClient:
 
     def _raw_DeleteScheduledMessagesRequest(self, request: Any) -> types.Updates:
         return self._updates()
+
+    def _drawer(self, peer: Any) -> list[types.Message]:
+        chat_id = self._chat_id(peer)
+        return [m for m in self.world.history(chat_id) if getattr(m, "_scheduled", False)]
+
+    def _raw_GetScheduledHistoryRequest(self, request: Any) -> types.messages.Messages:
+        """The whole drawer in one reply, newest *send time* first, as the server
+        orders it: ids and dates are unrelated here, which is what #71 was about."""
+        epoch = datetime.fromtimestamp(0, timezone.utc)
+        drawer = sorted(
+            self._drawer(request.peer), key=lambda m: (m.date or epoch, m.id), reverse=True
+        )
+        return types.messages.Messages(messages=drawer, chats=[], users=[], topics=[])
+
+    def _raw_GetScheduledMessagesRequest(self, request: Any) -> types.messages.Messages:
+        by_id = {m.id: m for m in self._drawer(request.peer)}
+        found = [by_id[int(i)] for i in request.id if int(i) in by_id]
+        return types.messages.Messages(messages=found, chats=[], users=[], topics=[])
 
     def _raw_SendScheduledMessagesRequest(self, request: Any) -> types.Updates:
         chat_id = self._chat_id(request.peer)

@@ -17,6 +17,7 @@ from tlgr.models.peer import Peer, Photo
 
 __all__ = [
     "Button",
+    "CommentThread",
     "ComposeResult",
     "DeleteResult",
     "DiceCatalog",
@@ -486,6 +487,20 @@ class SponsoredHidden(Model):
     hidden: bool = False
     chat_id: int | None = None
     already: bool = False
+
+
+class CommentThread(Model):
+    """Where a channel post's comments live: a thread in another chat."""
+
+    chat_id: int
+    msg_id: int
+    #: The linked discussion group (the same chat for a thread in a group).
+    discussion_chat_id: int
+    #: The post's copy in that group. Replying to it is commenting.
+    root_id: int
+    replies_count: int | None = None
+    unread_count: int = 0
+    last_id: int | None = None
 
 
 class SuggestedPostState(Model):

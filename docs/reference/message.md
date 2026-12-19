@@ -2,7 +2,7 @@
 
 # `tlgr message`
 
-39 operations. Every one takes the global flags (`--json`, `--plain`, `-a/--account`, `--results-only`, `--select`, `--dry-run`, `--yes`, `--no-input`, `--flood-wait-max`, `-v`) anywhere on the line.
+40 operations. Every one takes the global flags (`--json`, `--plain`, `-a/--account`, `--results-only`, `--select`, `--dry-run`, `--yes`, `--no-input`, `--flood-wait-max`, `-v`) anywhere on the line.
 
 | Command | Summary |
 |---|---|
@@ -36,6 +36,7 @@
 | [`message suggested edit`](#tlgr-message-suggested-edit) | Change your own pending suggested post |
 | [`message summarize`](#tlgr-message-summarize) | Summarize a long message with AI |
 | [`message thread disable`](#tlgr-message-thread-disable) | Disable comments on a single channel post |
+| [`message thread get`](#tlgr-message-thread-get) | Find the comment thread of a channel post |
 | [`message thread list`](#tlgr-message-thread-list) | List the replies of a thread or the comments under a post |
 | [`message tone delete`](#tlgr-message-tone-delete) | Delete a composition tone you authored |
 | [`message tone get`](#tlgr-message-tone-get) | Show one composition tone and preview it |
@@ -1182,6 +1183,33 @@ $ tlgr message thread disable @channel 4242 --json
 <details><summary>Catalog coverage (1 full, 0 partial)</summary>
 
 Full: `messages-core.comments-disable-on-post`
+
+</details>
+
+### `message thread get`
+
+Find the comment thread of a channel post.
+
+A post's comments are the replies to its copy in the linked discussion group. This names that group and the copy's id; `message send --comment-to` and the `comment` job action post there. NOT_FOUND means the post has no comments section.
+
+```
+tlgr message thread get <CHAT> <MSG_ID> [OPTIONS]
+```
+
+**returns `CommentThread`**
+
+| Argument | Type | Required | Meaning |
+|---|---|---|---|
+| `CHAT` | chat | yes | Channel or group. |
+| `MSG_ID` | msg-id | yes | Post or thread root. |
+
+```console
+$ tlgr message thread get @channel 4242 --json
+```
+
+<details><summary>Catalog coverage (1 full, 0 partial)</summary>
+
+Full: `messages-core.comments-view`
 
 </details>
 

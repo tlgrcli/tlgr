@@ -37,11 +37,14 @@ from tlgr.core.paths import write_private
 from tlgr.core.timefmt import fmt_dt, parse_dt, to_unix
 from tlgr.models.base import Request
 from tlgr.models.contact import (
+    AliasedPeer,
     BlockedPeer,
     BlockedSet,
     CloseFriends,
     Contact,
     ContactAdded,
+    ContactAlias,
+    ContactAliasRemoved,
     ContactImport,
     ContactNote,
     ContactRemoved,
@@ -51,6 +54,7 @@ from tlgr.models.contact import (
     FoundPeer,
     ImportedPhone,
     PhoneShared,
+    RejectedPhone,
     SavedPhoneContact,
     SignUp,
     TopPeer,
@@ -58,7 +62,7 @@ from tlgr.models.contact import (
     UserStatus,
 )
 from tlgr.models.page import Page
-from tlgr.models.peer import Peer, PeerRef
+from tlgr.models.peer import Peer, PeerRef, PhoneNumberError, parse_e164
 from tlgr.ops import _send
 from tlgr.ops._params import arg, choice, opt
 from tlgr.ops._serialize import entity_to_peer, peer_id_of
@@ -131,10 +135,24 @@ def mark_already(ctx: OpContext) -> None:
 
 
 def e164(phone: str) -> str:
-    """`(555) 000-1111` → `+15550001111`. Format only; nothing is looked up."""
+    """A phone the *server* returned (`15550001111`) as `+15550001111`.
+
+    Lenient on purpose: Telegram hands back international numbers without the
+    `+`, so prefixing one is correct here. It is wrong for anything a person
+    typed, where the digits may be a local number; that goes through
+    `typed_phone`. Format only; nothing is looked up.
+    """
     cleaned = _PHONE_CHARS.sub("", (phone or "").strip())
     digits = cleaned.lstrip("+")
     return f"+{digits}" if digits else ""
+
+
+def typed_phone(text: str, field: str = "phone") -> str:
+    """A phone number from the caller, strictly E.164, or a USAGE error."""
+    try:
+        return parse_e164(text)
+    except PhoneNumberError as exc:
+        raise UsageError(str(exc), field=field) from exc
 
 
 async def input_user(
@@ -372,31 +390,42 @@ def _read_file(source: str, field: str) -> str:
     return read_outbound_text(source, field=field, errors="replace")
 
 
-def parse_phonebook(text: str) -> list[ImportedPhone]:
-    """vCard, CSV or one-number-per-line, into the same list.
+def parse_phonebook(text: str) -> tuple[list[ImportedPhone], list[RejectedPhone]]:
+    """vCard, CSV or one-number-per-line, into `(entries, rejected rows)`.
 
-    Deliberately forgiving about the input and strict about the output: every
-    entry ends up with an E.164 number and a first name, because
-    `importContacts` rejects an empty name with `CONTACT_NAME_EMPTY` and a
-    whole batch fails for one bad row.
+    Forgiving about the layout and strict about the numbers: every entry ends
+    up with an E.164 number and a first name, because `importContacts`
+    rejects an empty name with `CONTACT_NAME_EMPTY` and a whole batch fails
+    for one bad row. A number without a `+` and country code is not guessed
+    at (see `parse_e164`); its row comes back in the second list instead, so
+    one local number does not abort the rest of the file.
     """
     body = text.strip()
     if not body:
-        return []
+        return [], []
     if "BEGIN:VCARD" in body.upper():
         return _parse_vcard(body)
     return _parse_csv(body)
 
 
-def _parse_vcard(text: str) -> list[ImportedPhone]:
+def _tel_value(value: str) -> str:
+    """The number in a vCard TEL value; vCard 4 spells it `tel:+1-555-...`."""
+    value = value.strip()
+    return value[4:] if value.lower().startswith("tel:") else value
+
+
+def _parse_vcard(text: str) -> tuple[list[ImportedPhone], list[RejectedPhone]]:
     out: list[ImportedPhone] = []
+    rejected: list[RejectedPhone] = []
     first = last = ""
     phone = ""
-    for raw_line in text.splitlines():
+    refused: RejectedPhone | None = None
+    for number, raw_line in enumerate(text.splitlines(), start=1):
         line = raw_line.strip()
         upper = line.upper()
         if upper.startswith("BEGIN:VCARD"):
             first = last = phone = ""
+            refused = None
         elif upper.startswith("N:"):
             parts = line.split(":", 1)[1].split(";")
             last = parts[0].strip() if parts else ""
@@ -406,24 +435,48 @@ def _parse_vcard(text: str) -> list[ImportedPhone]:
             first = words[0] if words else ""
             last = words[1] if len(words) > 1 else last
         elif upper.startswith("TEL") and ":" in line:
-            phone = e164(line.split(":", 1)[1])
-        elif upper.startswith("END:VCARD") and phone:
-            out.append(ImportedPhone(phone=phone, first_name=first or phone, last_name=last))
-    return out
+            value = _tel_value(line.split(":", 1)[1])
+            try:
+                phone = parse_e164(value)
+            except PhoneNumberError as exc:
+                refused = RejectedPhone(line=number, value=value, reason=str(exc))
+        elif upper.startswith("END:VCARD"):
+            if phone:
+                out.append(ImportedPhone(phone=phone, first_name=first or phone, last_name=last))
+            elif refused is not None:
+                # Reported only when the card has no usable number at all: a
+                # card with an international mobile and a local landline
+                # imports the mobile, as it did before.
+                refused.name = " ".join(part for part in (first, last) if part)
+                rejected.append(refused)
+    return out, rejected
 
 
-def _parse_csv(text: str) -> list[ImportedPhone]:
+def _parse_csv(text: str) -> tuple[list[ImportedPhone], list[RejectedPhone]]:
     import csv
     import io
 
     out: list[ImportedPhone] = []
-    for row in csv.reader(io.StringIO(text)):
+    rejected: list[RejectedPhone] = []
+    reader = csv.reader(io.StringIO(text))
+    for row in reader:
         cells = [cell.strip() for cell in row if cell.strip()]
         if not cells:
             continue
-        phone = e164(cells[0])
-        if not phone or not phone.lstrip("+").isdigit():
+        if not any(char.isdigit() for char in cells[0]):
             # A header row, or a comment. Skipping beats importing "phone".
+            continue
+        try:
+            phone = parse_e164(cells[0])
+        except PhoneNumberError as exc:
+            rejected.append(
+                RejectedPhone(
+                    line=reader.line_num,
+                    value=cells[0],
+                    name=" ".join(cells[1:3]),
+                    reason=str(exc),
+                )
+            )
             continue
         out.append(
             ImportedPhone(
@@ -432,7 +485,7 @@ def _parse_csv(text: str) -> list[ImportedPhone]:
                 last_name=cells[2] if len(cells) > 2 else "",
             )
         )
-    return out
+    return out, rejected
 
 
 def render_export(contacts: list[Contact], fmt: str) -> str:
@@ -771,7 +824,7 @@ async def add(ctx: OpContext, req: AddReq) -> ContactAdded:
     first, last = _split_name(req.name)
     first = req.first_name if req.first_name is not None else first
     last = req.last_name if req.last_name is not None else last
-    phone = e164(req.phone or "")
+    phone = typed_phone(req.phone) if req.phone else ""
 
     if req.from_message:
         card_phone, card_first, card_last, user_id = await _card_from_message(ctx, req.from_message)
@@ -937,6 +990,10 @@ async def remove(ctx: OpContext, req: RemoveReq) -> ContactRemoved:
     if not req.user and not req.phone:
         raise UsageError("give at least one user or --phone", field="user")
 
+    # Every number is checked before anything is deleted: deleteByPhones is
+    # irreversible, and a guessed country code deletes somebody else's entry.
+    phones = [typed_phone(p) for p in req.phone if p.strip()]
+
     user_ids: list[int] = []
     if req.user:
         targets = [await input_user(ctx, ref) for ref in req.user]
@@ -945,7 +1002,6 @@ async def remove(ctx: OpContext, req: RemoveReq) -> ContactRemoved:
             int(u.id) for u in (getattr(result, "users", None) or []) if hasattr(u, "id")
         ] or [int(getattr(t, "user_id", 0) or 0) for t in targets]
 
-    phones = [e164(p) for p in req.phone if e164(p)]
     if phones:
         await client_of(ctx)(fn.DeleteByPhonesRequest(phones=phones))
 
@@ -1027,6 +1083,270 @@ SPEC_NOTE_SET = OperationSpec(
         "contacts-users.contact-note-delete",
         "contacts-users.contact-note-set",
     ),
+)
+
+
+# ---------------------------------------------------------------------------
+# contact alias set / list / remove
+# ---------------------------------------------------------------------------
+
+
+def _alias_store(ctx: OpContext) -> Any:
+    from tlgr.core.aliases import AliasStore
+
+    paths = getattr(ctx, "paths", None)
+    if paths is None or not ctx.account:  # pragma: no cover - the daemon supplies both
+        raise UsageError("contact aliases need an account")
+    return AliasStore(Path(paths.aliases(ctx.account)))
+
+
+def _alias_row(record: Any, *, already: bool = False) -> ContactAlias:
+    return ContactAlias(
+        alias=record.alias,
+        key=record.key,
+        peer_id=record.peer_id,
+        kind=record.kind,
+        name=record.name or None,
+        username=record.username or None,
+        already=already,
+    )
+
+
+class AliasSetReq(Request):
+    alias: Annotated[
+        str,
+        arg(0, metavar="ALIAS", help="The wording the user calls them by, e.g. 'Sara' or 'مامان'."),
+    ]
+    peer: Annotated[
+        PeerRef,
+        arg(
+            1,
+            metavar="PEER",
+            kind="peer",
+            help="Who it means: @username, id, +phone, t.me link, or an existing alias.",
+        ),
+    ]
+    replace: Annotated[
+        bool, opt("--replace", help="Repoint an alias that already names someone else.")
+    ] = False
+
+
+async def alias_set(ctx: OpContext, req: AliasSetReq) -> ContactAlias:
+    """Save a wording for a peer on this account, so `name:<wording>` resolves.
+
+    The peer must be exact, never a display name: the point of an alias is
+    that the user chose who it means. Repointing an alias at someone else
+    needs `--replace`, and the reply carries the old peer in `replaced`.
+    """
+    from telethon import utils
+    from telethon.tl import types
+
+    from tlgr.core.aliases import check_wording, new_record
+    from tlgr.models.peer import is_bare_username, parse_peer_ref
+
+    wording, key = check_wording(req.alias)
+    store = _alias_store(ctx)
+    if req.peer.kind == "name" and store.get(str(req.peer.value)) is None:
+        raise UsageError(
+            f"{req.peer.raw!r} is not a saved alias; PEER must be an @username, numeric id, "
+            "+phone, t.me link or an existing alias",
+            field="peer",
+        )
+    if req.peer.kind in ("self", "saved"):
+        raise UsageError("'me' and 'saved' already resolve without an alias", field="peer")
+
+    target = await _send.resolve(ctx, req.peer)
+    if isinstance(target, types.InputPeerSelf):
+        raise UsageError("that is this account itself; 'me' already names it", field="peer")
+    peer_id = _send.peer_id_of(target)
+    if not peer_id:
+        raise UsageError(f"{req.peer.raw!r} did not resolve to a chat or user", field="peer")
+
+    # The peer cache's vocabulary, so the resolver can rebuild the InputPeer
+    # from the stored hash without a lookup.
+    kind = "user"
+    if isinstance(target, types.InputPeerChannel):
+        kind = "channel"
+    elif isinstance(target, types.InputPeerChat):
+        kind = "group"
+    name, username = "", ""
+    with contextlib.suppress(Exception):
+        entity = await client_of(ctx).get_entity(target)
+        name = entity_to_peer(entity).title or ""
+        username = str(getattr(entity, "username", "") or "")
+        if type(entity).__name__ == "Channel" and getattr(entity, "megagroup", False):
+            kind = "supergroup"
+    record = new_record(
+        wording,
+        peer_id=int(utils.get_peer_id(target)),
+        kind=kind,
+        access_hash=int(getattr(target, "access_hash", 0) or 0),
+        username=username,
+        name=name,
+    )
+
+    existing = store.get(key)
+    if existing is not None and existing.peer_id == record.peer_id and existing.alias == wording:
+        mark_already(ctx)
+        return _alias_row(existing, already=True)
+    if existing is not None and existing.peer_id != record.peer_id and not req.replace:
+        raise UsageError(
+            f"the alias {existing.alias!r} already names {existing.name or existing.peer_id} "
+            f"({existing.peer_id}); pass --replace to point it at {name or peer_id} instead",
+            field="replace",
+        )
+    previous = store.put(record)
+    with contextlib.suppress(ValueError):
+        if is_bare_username(parse_peer_ref(wording)):
+            ctx.warn(
+                f"{wording!r} is also a valid username: address this contact as "
+                f"name:{wording}. A bare {wording!r} is now refused as ambiguous rather "
+                f"than resolved as the public @{wording.lower()}."
+            )
+    row = _alias_row(record)
+    if previous is not None and previous.peer_id != record.peer_id:
+        row.replaced = {"peer_id": previous.peer_id, "name": previous.name or None}
+    return row
+
+
+SPEC_ALIAS_SET = OperationSpec(
+    id="contact.alias.set",
+    request=AliasSetReq,
+    response=ContactAlias,
+    impl=alias_set,
+    summary="Remember what the user calls someone, so that wording resolves to them",
+    description=(
+        "Per account, stored next to the peer cache. Only the exact wording resolves "
+        "(after Unicode, case, ZWNJ and Arabic/Persian letter normalization); anything "
+        "else is PEER_NEEDS_USER with suggestions. `--replace` is required to repoint."
+    ),
+    mutating=True,
+    idempotent=True,
+    columns=("alias", "peer_id", "name", "username"),
+    headers=("Alias", "Peer", "Name", "Username"),
+    example={
+        "alias": "Sara",
+        "key": "sara",
+        "peer_id": 777123,
+        "kind": "user",
+        "name": "Sara Ahmadi",
+        "username": "sara_a",
+        "replaced": None,
+        "already": False,
+    },
+    example_args="contact alias set Sara @sara_a",
+    tags=frozenset({"infrastructure"}),
+)
+
+
+class AliasListReq(Request):
+    pass
+
+
+async def alias_list(ctx: OpContext, req: AliasListReq) -> Page[AliasedPeer]:
+    """Every saved alias on this account, one row per person."""
+    limit, state = _window(ctx, "contact.alias.list", PageKind.LOCAL, default=200)
+    grouped: dict[int, AliasedPeer] = {}
+    for record in _alias_store(ctx).load().values():
+        row = grouped.get(record.peer_id)
+        if row is None:
+            row = grouped[record.peer_id] = AliasedPeer(
+                peer_id=record.peer_id,
+                kind=record.kind,
+                name=record.name or None,
+                username=record.username or None,
+            )
+        row.aliases.append(record.alias)
+    rows = sorted(grouped.values(), key=lambda r: ((r.name or "").casefold(), r.peer_id))
+    for row in rows:
+        row.aliases.sort(key=str.casefold)
+    return _slice(rows, ctx, "contact.alias.list", int(state.get("offset", 0)), limit)
+
+
+SPEC_ALIAS_LIST = OperationSpec(
+    id="contact.alias.list",
+    request=AliasListReq,
+    response=Page[AliasedPeer],
+    impl=alias_list,
+    summary="List saved contact aliases, one row per person with all their aliases",
+    description="Local state only; nothing is sent to Telegram.",
+    paginated=PageKind.LOCAL,
+    needs_client=False,
+    rate_class="local",
+    idempotent=True,
+    columns=("name", "peer_id", "aliases"),
+    headers=("Name", "Peer", "Aliases"),
+    example={
+        "items": [
+            {
+                "peer_id": 777123,
+                "kind": "user",
+                "name": "Sara Ahmadi",
+                "username": "sara_a",
+                "aliases": ["Sara", "سارا"],
+            }
+        ],
+        "has_more": False,
+    },
+    example_args="contact alias list",
+    tags=frozenset({"infrastructure"}),
+)
+
+
+class AliasRemoveReq(Request):
+    alias: Annotated[str, arg(0, metavar="ALIAS", help="The exact saved wording.")]
+
+
+async def alias_remove(ctx: OpContext, req: AliasRemoveReq) -> ContactAliasRemoved:
+    """Forget one alias. Exact (normalized) wording only, never a lookalike."""
+    from tlgr.core.aliases import alias_wording, similar_keys
+    from tlgr.models.peer import normalize_name
+
+    wording = alias_wording(req.alias)
+    key = normalize_name(wording)
+    store = _alias_store(ctx)
+    removed = store.remove(key) if key else None
+    if removed is None:
+        records = store.load()
+        near = [records[k].alias for k in similar_keys(key, records)[:5]]
+        error = NotFoundError(f"no saved alias {wording!r} on account {ctx.account!r}")
+        error.hint = (
+            f"Did you mean one of: {', '.join(near)}? Removal needs the exact wording."
+            if near
+            else "Run: tlgr contact alias list"
+        )
+        error.details = {"reference": wording, "key": key, "suggestions": near}
+        raise error
+    return ContactAliasRemoved(
+        alias=removed.alias,
+        key=key,
+        removed=True,
+        peer_id=removed.peer_id,
+        name=removed.name or None,
+    )
+
+
+SPEC_ALIAS_REMOVE = OperationSpec(
+    id="contact.alias.remove",
+    request=AliasRemoveReq,
+    response=ContactAliasRemoved,
+    impl=alias_remove,
+    summary="Forget a saved contact alias (exact wording only)",
+    description="Local state only. A wording that is not saved exits 5 with lookalikes in the hint.",
+    aliases=("contact.alias.delete",),
+    mutating=True,
+    needs_client=False,
+    rate_class="local",
+    columns=("alias", "removed", "peer_id", "name"),
+    example={
+        "alias": "Sara",
+        "key": "sara",
+        "removed": True,
+        "peer_id": 777123,
+        "name": "Sara Ahmadi",
+    },
+    example_args="contact alias remove Sara",
+    tags=frozenset({"infrastructure"}),
 )
 
 
@@ -2151,9 +2471,12 @@ async def contact_import(ctx: OpContext, req: ImportReq) -> ContactImport:
     from telethon.tl import types
     from telethon.tl.functions import contacts as fn
 
-    entries = parse_phonebook(_read_file(req.file, "file"))
+    entries, rejected = parse_phonebook(_read_file(req.file, "file"))
     if not entries:
-        raise UsageError(f"{req.file} has no usable phone numbers in it", field="file")
+        detail = f"; {_rejected_summary(rejected)}" if rejected else ""
+        raise UsageError(f"{req.file} has no usable phone numbers in it{detail}", field="file")
+    if rejected:
+        ctx.warn(_rejected_summary(rejected))
 
     imported: list[ImportedPhone] = []
     retry: list[ImportedPhone] = []
@@ -2224,6 +2547,17 @@ async def contact_import(ctx: OpContext, req: ImportReq) -> ContactImport:
         popular_invites=popular,
         batches=batches,
         flood_waits=int(getattr(ctx, "flood_wait_slept", 0) or 0),
+        rejected=rejected,
+    )
+
+
+def _rejected_summary(rejected: list[RejectedPhone]) -> str:
+    """One line naming the rows that were left out, for a warning or an error."""
+    shown = ", ".join(f"line {row.line} ({row.value})" for row in rejected[:5])
+    more = f" and {len(rejected) - 5} more" if len(rejected) > 5 else ""
+    return (
+        f"{len(rejected)} row(s) skipped because the number is not in international "
+        f"form (+ and country code): {shown}{more}; see `rejected` for the reasons"
     )
 
 
@@ -2236,7 +2570,9 @@ SPEC_IMPORT = OperationSpec(
     description=(
         "Heavily flood-limited, so imports are chunked (`--batch-size`, 200 "
         "by default) and paced by the session limiter. `popular_invites` "
-        "says how many other people already imported that number."
+        "says how many other people already imported that number. Numbers "
+        "must be international (+ and country code): a row that is not is "
+        "skipped and listed in `rejected`, never guessed at."
     ),
     mutating=True,
     rate_class="bulk",
@@ -2268,7 +2604,7 @@ async def sync(ctx: OpContext, req: SyncReq) -> ContactSync:
     from telethon.tl import types
     from telethon.tl.functions import contacts as fn
 
-    entries = parse_phonebook(_read_file(req.file, "file"))
+    entries, rejected = parse_phonebook(_read_file(req.file, "file"))
     _, users, _ = await load_contacts(ctx)
     server = {e164(getattr(u, "phone", "") or ""): u for u in users if getattr(u, "phone", None)}
     local = {entry.phone: entry for entry in entries}
@@ -2276,8 +2612,22 @@ async def sync(ctx: OpContext, req: SyncReq) -> ContactSync:
     to_import = [entry for phone, entry in local.items() if phone not in server]
     to_delete = [phone for phone in server if phone not in local] if req.delete_missing else []
 
+    if rejected:
+        ctx.warn(_rejected_summary(rejected))
     if not req.apply:
-        return ContactSync(to_import=to_import, to_delete=to_delete, applied=False)
+        return ContactSync(
+            to_import=to_import, to_delete=to_delete, applied=False, rejected=rejected
+        )
+    if rejected and to_delete:
+        # A row we could not read may be one of the numbers in to_delete
+        # (`0912...` in the file, `+98912...` on the server), and
+        # deleteByPhones cannot be undone. Importing alone would be safe, but
+        # half-applying a sync the caller asked for whole is not.
+        raise UsageError(
+            f"refusing --delete-missing: {_rejected_summary(rejected)}. A skipped row "
+            "may be one of the contacts it would delete. Fix those rows and run again.",
+            field="file",
+        )
 
     imported = 0
     if to_import:
@@ -2304,6 +2654,7 @@ async def sync(ctx: OpContext, req: SyncReq) -> ContactSync:
         applied=True,
         imported=imported,
         deleted=len(to_delete),
+        rejected=rejected,
     )
 
 
@@ -2315,7 +2666,10 @@ SPEC_SYNC = OperationSpec(
     summary="Two-way sync of a local phonebook file with the server contact list",
     description=(
         "Prints the diff and changes nothing unless `--apply` is given, "
-        "because `contacts.deleteByPhones` is irreversible server-side."
+        "because `contacts.deleteByPhones` is irreversible server-side. Rows "
+        "whose number is not international (+ and country code) are listed "
+        "in `rejected`; with --delete-missing they make --apply refuse, since "
+        "a skipped row may be a contact the diff would delete."
     ),
     mutating=True,
     destructive=True,

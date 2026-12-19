@@ -34,6 +34,7 @@ from tlgr.core.text import utf16_len
 from tlgr.core.timefmt import fmt_dt, parse_dt, to_unix
 from tlgr.models.base import Request
 from tlgr.models.message import (
+    CommentThread,
     ComposeResult,
     DeleteResult,
     DiceCatalog,
@@ -70,8 +71,11 @@ from tlgr.ops._common import affected_loop as _affected_loop
 from tlgr.ops._common import already as _already
 from tlgr.ops._common import client as _client
 from tlgr.ops._common import ids as _ids
+from tlgr.ops._common import ids_outside_chat as _ids_outside_chat
 from tlgr.ops._common import input_channel as _input_channel
 from tlgr.ops._common import is_not_modified as _is_not_modified
+from tlgr.ops._common import is_range as _is_range
+from tlgr.ops._common import not_in_chat as _not_in_chat
 from tlgr.ops._common import only as _only
 from tlgr.ops._common import random_id as _random_id
 from tlgr.ops._common import window as _window
@@ -151,6 +155,87 @@ async def _fetch(
             continue
         out.append(message_to_model(raw, chat_id=chat_id))
     return out
+
+
+async def _scheduled_raw(ctx: OpContext, peer: Any, *, ids: list[int] | None = None) -> list[Any]:
+    """The scheduled drawer, read with the requests that actually serve it.
+
+    Not `iter_messages(scheduled=True)`: Telethon sends
+    `messages.getScheduledHistory` but then applies history's stop rule (ids
+    must keep falling) to a reply the server sorts by *date*, so a drawer
+    filled out of date order comes back cut short; and its ids path ignores
+    `scheduled` and looks in the ordinary history instead (#71). The drawer
+    is one reply with no offset, so it is read whole.
+    """
+    from telethon.tl.functions import messages as fn
+
+    client = _client(ctx)
+    if ids:
+        reply = await client(fn.GetScheduledMessagesRequest(peer=peer, id=list(ids)))
+    else:
+        reply = await client(fn.GetScheduledHistoryRequest(peer=peer, hash=0))
+    return [
+        m
+        for m in (getattr(reply, "messages", None) or [])
+        if m is not None and type(m).__name__ != "MessageEmpty"
+    ]
+
+
+async def _scheduled(
+    ctx: OpContext, peer: Any, *, chat_id: int, ids: list[int] | None = None
+) -> list[Message]:
+    """`_scheduled_raw` as models, newest send time first."""
+    items = [
+        message_to_model(raw, chat_id=chat_id) for raw in await _scheduled_raw(ctx, peer, ids=ids)
+    ]
+    items.sort(key=lambda m: (m.date_unix, m.id), reverse=True)
+    for message in items:
+        message.scheduled = True
+    return items
+
+
+async def _discussion(ctx: OpContext, peer: Any, msg_id: int) -> tuple[Any, Any, Any] | None:
+    """`(group, root message, reply)` for the thread of *msg_id*, or None.
+
+    For an album the reply holds every copied message, newest first, and the
+    thread hangs off the oldest. The lowest id is therefore the root, which is
+    what Telethon, TDLib, Telegram Desktop and Android all use; the first
+    message of the reply is the album's last one.
+    """
+    from telethon.tl.functions import messages as fn
+
+    reply = await _client(ctx)(fn.GetDiscussionMessageRequest(peer, msg_id))
+    found = [
+        m
+        for m in (getattr(reply, "messages", None) or [])
+        if m is not None and type(m).__name__ != "MessageEmpty"
+    ]
+    if not found:
+        return None
+    root = min(found, key=lambda m: int(m.id))
+    return await _client(ctx).get_input_entity(root.peer_id), root, reply
+
+
+def _is_bad_msg_id(exc: BaseException) -> bool:
+    """MSG_ID_INVALID. Telethon's text for it is prose, so match the class."""
+    return type(exc).__name__ == "MsgIdInvalidError"
+
+
+async def _comment_thread(ctx: OpContext, peer: Any, msg_id: int) -> tuple[Any, Any, Any]:
+    """`_discussion`, or a NOT_FOUND that says what a missing thread means."""
+    cause: Exception | None = None
+    try:
+        thread = await _discussion(ctx, peer, msg_id)
+    except Exception as exc:
+        if not _is_bad_msg_id(exc):
+            raise
+        thread, cause = None, exc
+    if thread is None:
+        raise NotFoundError(
+            f"post {msg_id} has no comment thread: no such post, no linked discussion group, "
+            "comments removed for this post, or a post so new that its copy is not there yet"
+        ) from cause
+    return thread
 
 
 # ---------------------------------------------------------------------------
@@ -418,13 +503,9 @@ async def send(ctx: OpContext, req: SendReq) -> Message:
 
     if req.comment_to is not None:
         # A comment lives in the linked discussion group, not in the channel.
-        discussion = await _client(ctx)(fn.GetDiscussionMessageRequest(peer, req.comment_to))
-        found = list(getattr(discussion, "messages", None) or [])
-        if not found:
-            raise NotFoundError(f"post {req.comment_to} has no discussion thread to comment in")
-        peer = await _client(ctx).get_input_entity(found[0].peer_id)
+        peer, root, _ = await _comment_thread(ctx, peer, req.comment_to)
         chat_id = _send.peer_id_of(peer)
-        req.reply_to = int(found[0].id)
+        req.reply_to = int(root.id)
 
     await _send.show_typing(
         ctx, peer, _send.typing_seconds(text, requested=req.typing, auto=req.typing_auto)
@@ -723,7 +804,9 @@ class ListReq(Request):
         str | None, opt("--type", metavar="FILTER", help="Media filter; 'pinned' is the pin list.")
     ] = None
     unread: Annotated[bool, opt("--unread", help="Only messages after the unread divider.")] = False
-    scheduled: Annotated[bool, opt("--scheduled", help="List the scheduled drawer.")] = False
+    scheduled: Annotated[
+        bool, opt("--scheduled", help="List the whole scheduled drawer, by send time.")
+    ] = False
     saved_peer: Annotated[
         PeerRef | None,
         opt("--saved-peer", metavar="CHAT", kind="peer", help="In Saved Messages: one origin."),
@@ -769,6 +852,9 @@ async def list_messages(ctx: OpContext, req: ListReq) -> Page[Message]:
     if req.personal_channel is not None:
         return await _personal_channel(ctx, req, limit)
 
+    if req.scheduled:
+        return await _list_scheduled(ctx, req, peer, chat_id)
+
     explicit = _ids(tuple(req.ids)) if req.ids else []
     if explicit:
         items = await _fetch(ctx, peer, chat_id=chat_id, limit=len(explicit), ids=explicit)
@@ -779,7 +865,6 @@ async def list_messages(ctx: OpContext, req: ListReq) -> Page[Message]:
         "offset_id": int(offsets.get("offset_id", 0)),
         "add_offset": int(offsets.get("add_offset", 0)),
         "reverse": req.reverse,
-        "scheduled": req.scheduled,
     }
     if offsets.get("min_id"):
         kwargs["min_id"] = int(offsets["min_id"])
@@ -802,9 +887,6 @@ async def list_messages(ctx: OpContext, req: ListReq) -> Page[Message]:
         floor = parse_dt(req.since)
         cutoff = to_unix(floor) or 0
         items = [m for m in items if m.date_unix >= cutoff]
-    if req.scheduled:
-        for message in items:
-            message.scheduled = True
     if req.delivery:
         await _annotate_delivery(ctx, peer, items)
     if req.sender:
@@ -821,6 +903,35 @@ async def list_messages(ctx: OpContext, req: ListReq) -> Page[Message]:
         limit=limit,
         has_more=None if items else False,
     )
+
+
+async def _list_scheduled(ctx: OpContext, req: ListReq, peer: Any, chat_id: int) -> Page[Message]:
+    """The whole scheduled drawer as one page, ordered by send time.
+
+    Telegram caps a drawer at 100 messages and serves it in one reply with no
+    offset, so there is no second page to point a cursor at. The history
+    filters that still mean something are applied here: the time window
+    (by send time) and the id bounds.
+    """
+    explicit = _ids(tuple(req.ids)) if req.ids else None
+    items = await _scheduled(ctx, peer, chat_id=chat_id, ids=explicit)
+    if req.since:
+        floor = to_unix(parse_dt(req.since)) or 0
+        items = [m for m in items if m.date_unix >= floor]
+    when = req.date or req.until
+    if when:
+        ceiling = to_unix(parse_dt(when)) or 0
+        items = [m for m in items if m.date_unix < ceiling]
+    if req.after_id is not None:
+        items = [m for m in items if m.id > req.after_id]
+    if req.before_id is not None:
+        items = [m for m in items if m.id < req.before_id]
+    if req.reverse:
+        items.reverse()
+    if req.sender:
+        await _attach_senders(ctx, items)
+    _project(items, media=req.media, reactions=req.reactions, entities=req.entities)
+    return Page(items=items, has_more=False, total=len(items))
 
 
 def _project(items: list[Message], *, media: bool, reactions: bool, entities: bool) -> None:
@@ -995,11 +1106,12 @@ async def search(ctx: OpContext, req: SearchReq) -> Page[Message]:
 
     if req.count or req.calendar or req.position is not None:
         return await _search_meta(ctx, req, peer, chat_id, query)
+    if req.scheduled:
+        return await _search_scheduled(ctx, req, peer, chat_id, query)
 
     kwargs: dict[str, Any] = {
         "search": query or None,
         "reverse": req.reverse,
-        "scheduled": req.scheduled,
         "offset_id": int(state.get("offset_id", 0)),
         "add_offset": int(state.get("add_offset", 0)),
     }
@@ -1039,6 +1151,38 @@ async def search(ctx: OpContext, req: SearchReq) -> Page[Message]:
         limit=limit,
         has_more=None if items else False,
     )
+
+
+async def _search_scheduled(
+    ctx: OpContext, req: SearchReq, peer: Any, chat_id: int, query: str
+) -> Page[Message]:
+    """`message search --scheduled`: the drawer read whole, filtered here.
+
+    `messages.search` does not look in the scheduled drawer, and a drawer holds
+    at most 100 messages, so the filters that apply to it run locally.
+    """
+    if req.from_user is not None or req.type or req.topic is not None:
+        ctx.warn("--from, --type and --topic are not applied to the scheduled drawer")
+    explicit = _ids(tuple(req.ids)) if req.ids else None
+    items = await _scheduled(ctx, peer, chat_id=chat_id, ids=explicit)
+    if query:
+        needle = query.lower()
+        items = [m for m in items if needle in (m.text or "").lower()]
+    if req.since:
+        floor = to_unix(parse_dt(req.since)) or 0
+        items = [m for m in items if m.date_unix >= floor]
+    if req.until:
+        ceiling = to_unix(parse_dt(req.until)) or 0
+        items = [m for m in items if m.date_unix < ceiling]
+    if req.min_id is not None:
+        items = [m for m in items if m.id > req.min_id]
+    if req.max_id is not None:
+        items = [m for m in items if m.id < req.max_id]
+    if req.regex:
+        items = _regex_filter(items, req.regex, len(items))
+    if req.reverse:
+        items.reverse()
+    return Page(items=items, has_more=False, total=len(items))
 
 
 def _regex_filter(items: list[Message], pattern: str, limit: int) -> list[Message]:
@@ -1163,16 +1307,20 @@ async def get(ctx: OpContext, req: GetReq) -> Message:
             "--rich", "messages.getRichMessage needs layer 229 and the pinned Telethon is 227"
         )
 
-    found = await _fetch(
-        ctx, peer, chat_id=chat_id, limit=1, ids=[req.msg_id], scheduled=req.scheduled
-    )
+    if req.scheduled:
+        found = await _scheduled(ctx, peer, chat_id=chat_id, ids=[req.msg_id])
+    else:
+        found = await _fetch(ctx, peer, chat_id=chat_id, limit=1, ids=[req.msg_id])
     if not found or not found[0].id:
         raise NotFoundError(f"message {req.msg_id} is not in that chat, or was deleted")
     message = found[0]
     message.scheduled = req.scheduled
 
     raw = None
-    if req.raw or req.full or req.vcard_out:
+    if (req.raw or req.full or req.vcard_out) and req.scheduled:
+        raws = await _scheduled_raw(ctx, peer, ids=[req.msg_id])
+        raw = raws[0] if raws else None
+    elif req.raw or req.full or req.vcard_out:
         async for item in client.iter_messages(peer, ids=[req.msg_id]):
             raw = item
             break
@@ -1304,8 +1452,6 @@ async def thread_list(ctx: OpContext, req: ThreadListReq) -> Page[Message]:
     maps the post to `(discussion group, root id)` first, which is why the
     result names the chat the comments are actually in.
     """
-    from telethon.tl.functions import messages as fn
-
     limit, state = _window(ctx, "message.thread.list", PageKind.HISTORY)
     peer = await _send.resolve(ctx, req.chat)
     chat_id = _send.peer_id_of(peer)
@@ -1314,16 +1460,15 @@ async def thread_list(ctx: OpContext, req: ThreadListReq) -> Page[Message]:
 
     if req.resolve:
         try:
-            mapped = await _client(ctx)(fn.GetDiscussionMessageRequest(peer, req.root_id))
+            thread = await _discussion(ctx, peer, req.root_id)
         except Exception as exc:
-            if "MSG_ID_INVALID" not in str(exc).upper():
+            if not _is_bad_msg_id(exc):
                 raise
-            mapped = None
-        messages = list(getattr(mapped, "messages", None) or [])
-        if messages:
-            peer = await _client(ctx).get_input_entity(messages[0].peer_id)
+            thread = None
+        if thread is not None:
+            peer = thread[0]
             discussion_id = _send.peer_id_of(peer)
-            root = int(messages[0].id)
+            root = int(thread[1].id)
 
     offset_id = int(state.get("offset_id", 0)) or (req.around or 0)
     add_offset = int(state.get("add_offset", 0)) or (-(limit // 2) if req.around else 0)
@@ -1371,6 +1516,54 @@ SPEC_THREAD_LIST = OperationSpec(
 )
 
 
+class ThreadGetReq(Request):
+    chat: Annotated[PeerRef, arg(0, metavar="CHAT", kind="peer", help="Channel or group.")]
+    msg_id: Annotated[int, arg(1, metavar="MSG_ID", kind="msg_id", help="Post or thread root.")]
+
+
+async def thread_get(ctx: OpContext, req: ThreadGetReq) -> CommentThread:
+    """Where a post's comments live, even when there are none yet."""
+    peer = await _send.resolve(ctx, req.chat)
+    group, root, reply = await _comment_thread(ctx, peer, req.msg_id)
+    replies = getattr(root, "replies", None)
+    return CommentThread(
+        chat_id=_send.peer_id_of(peer),
+        msg_id=req.msg_id,
+        discussion_chat_id=_send.peer_id_of(group),
+        root_id=int(root.id),
+        replies_count=getattr(replies, "replies", None),
+        unread_count=int(getattr(reply, "unread_count", 0) or 0),
+        last_id=getattr(reply, "max_id", None),
+    )
+
+
+SPEC_THREAD_GET = OperationSpec(
+    id="message.thread.get",
+    request=ThreadGetReq,
+    response=CommentThread,
+    impl=thread_get,
+    summary="Find the comment thread of a channel post",
+    description=(
+        "A post's comments are the replies to its copy in the linked discussion "
+        "group. This names that group and the copy's id; `message send "
+        "--comment-to` and the `comment` job action post there. NOT_FOUND means "
+        "the post has no comments section."
+    ),
+    columns=("discussion_chat_id", "root_id", "replies_count"),
+    example={
+        "chat_id": -1001234,
+        "msg_id": 4242,
+        "discussion_chat_id": -1005678,
+        "root_id": 991,
+        "replies_count": 3,
+        "unread_count": 0,
+        "last_id": 1002,
+    },
+    example_args="message thread get @channel 4242",
+    covers=("messages-core.comments-view",),
+)
+
+
 class ThreadDisableReq(Request):
     chat: Annotated[PeerRef, arg(0, metavar="CHAT", kind="peer", help="Channel.")]
     msg_id: Annotated[int, arg(1, metavar="MSG_ID", kind="msg_id", help="Post id.")]
@@ -1383,18 +1576,14 @@ async def thread_disable(ctx: OpContext, req: ThreadDisableReq) -> SuggestedPost
     auto-forwarded copy in the linked discussion group, and that destroys the
     comments that were already there — which is why the op is destructive.
     """
-    from telethon.tl.functions import messages as fn
-
     peer = await _send.resolve(ctx, req.chat)
-    mapped = await _client(ctx)(fn.GetDiscussionMessageRequest(peer, req.msg_id))
-    messages = list(getattr(mapped, "messages", None) or [])
-    if not messages:
+    thread = await _discussion(ctx, peer, req.msg_id)
+    if thread is None:
         _already(ctx)
         return SuggestedPostState(
             chat_id=_send.peer_id_of(peer), msg_id=req.msg_id, state="no-comments"
         )
-    discussion = await _client(ctx).get_input_entity(messages[0].peer_id)
-    await _client(ctx).delete_messages(discussion, [int(messages[0].id)])
+    await _client(ctx).delete_messages(thread[0], [int(thread[1].id)])
     return SuggestedPostState(
         chat_id=_send.peer_id_of(peer), msg_id=req.msg_id, state="comments-disabled"
     )
@@ -1634,11 +1823,34 @@ async def delete(ctx: OpContext, req: DeleteReq) -> DeleteResult:
         await client(fn.DeleteScheduledMessagesRequest(peer=peer, id=ids))
         return DeleteResult(chat_id=chat_id, deleted=len(ids), ids=ids, scheduled=True)
 
+    skipped: list[int] = []
+    outside = await _ids_outside_chat(ctx, peer, ids)
+    if outside:
+        # An id the caller typed by hand is refused outright: it may be a
+        # message in another chat. Ids that only came from a range are
+        # skipped instead, because in a private chat a range interleaves with
+        # every other private chat's messages and most of it is foreign.
+        typed = set(_ids(tuple(v for v in req.msg_id if not _is_range(v))))
+        refused = [i for i in outside if i in typed]
+        if refused:
+            raise _not_in_chat(req.chat.raw, refused)
+        skipped = sorted(set(outside))
+        ids = [i for i in ids if i not in set(skipped)]
+        ctx.warn(f"skipped {len(skipped)} id(s) in the range that are not messages of this chat")
+        if not ids:
+            return DeleteResult(chat_id=chat_id, deleted=0, skipped=skipped)
+
     revoke = not req.for_me and req.for_everyone
     result = await client.delete_messages(peer, ids, revoke=revoke)
     affected = sum(int(getattr(item, "pts_count", 0) or 0) for item in (result or []))
     ctx.emit("message_delete", {"chat_id": chat_id, "ids": ids})
-    return DeleteResult(chat_id=chat_id, deleted=affected or len(ids), ids=ids, affected=affected)
+    return DeleteResult(
+        chat_id=chat_id,
+        deleted=affected or len(ids),
+        ids=ids,
+        affected=affected,
+        skipped=skipped,
+    )
 
 
 SPEC_DELETE = OperationSpec(
@@ -1648,9 +1860,13 @@ SPEC_DELETE = OperationSpec(
     impl=delete,
     summary="Delete messages for me or for everyone",
     description=(
-        "In a channel or supergroup a delete is always for everyone — "
-        "`channels.deleteMessages` has no revoke flag — so --for-me is only "
-        "meaningful in private chats and basic groups."
+        "In a channel or supergroup a delete is always for everyone "
+        "(`channels.deleteMessages` has no revoke flag), so --for-me is only "
+        "meaningful in private chats and basic groups. There, Telegram deletes "
+        "by bare id across the whole account, so each id is first checked to be "
+        "a message of CHAT: a typed id that is not is refused and nothing is "
+        "deleted; ids from a range that are not are skipped and listed in "
+        "`skipped`."
     ),
     aliases=("msg.delete", "message.rm"),
     legacy_paths=("message delete", "msg delete"),
@@ -2419,6 +2635,8 @@ async def entity_list(ctx: OpContext, req: EntityListReq) -> EntityReport:
 
 def _recount(text: str, entity: MessageEntity, units: str) -> MessageEntity:
     """Re-express a UTF-16 offset in code points or bytes."""
+    import msgspec
+
     raw = text.encode("utf-16-le")
     prefix = raw[: entity.offset * 2].decode("utf-16-le", "ignore")
     body = raw[entity.offset * 2 : (entity.offset + entity.length) * 2].decode(
@@ -2428,16 +2646,7 @@ def _recount(text: str, entity: MessageEntity, units: str) -> MessageEntity:
         offset, length = len(prefix), len(body)
     else:
         offset, length = len(prefix.encode()), len(body.encode())
-    return MessageEntity(
-        type=entity.type,
-        offset=offset,
-        length=length,
-        url=entity.url,
-        user_id=entity.user_id,
-        language=entity.language,
-        document_id=entity.document_id,
-        collapsed=entity.collapsed,
-    )
+    return msgspec.structs.replace(entity, offset=offset, length=length)
 
 
 SPEC_ENTITY_LIST = OperationSpec(

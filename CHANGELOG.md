@@ -9,6 +9,21 @@ codes documented in `AGENT.md` are the public API.
 
 ### Added
 
+- **People by name: `contact alias set|list|remove`.** Save what the user
+  calls someone (`tlgr contact alias set "Sara" @sara_a`), then use
+  `name:Sara`, or a non-ASCII or multi-word name as is, anywhere a chat or
+  user is accepted, gateway job filters included. Only the exact saved
+  wording resolves (case, Unicode width, ZWNJ, Arabic/Persian ye and kaf,
+  diacritics and spacing are normalized); anything else exits 2 with the new
+  code `PEER_NEEDS_USER`, sends nothing, and lists lookalike aliases and
+  contacts in `error.details.candidates` so the agent can ask the user, save
+  the answer and retry once. Aliases are per account and owner-only;
+  repointing needs `--replace`. A bare ASCII word that is a valid username
+  still means that username; if it is also a saved alias it is refused as
+  ambiguous rather than guessed. See `AGENT.md`, "People by name".
+- **`error.details`:** an optional structured object on errors a caller acts
+  on. Absent unless set, so the existing error shape is unchanged.
+
 - **`tlgr batch`: many operations from one process.** Reads JSONL
   (`{"op": "message.send", "params": {...}, "account": "...", "id": ...}`)
   from stdin or a file, runs the lines in order over the existing transport,
@@ -44,6 +59,13 @@ codes documented in `AGENT.md` are the public API.
   `reactions` clear those badges. `view` counts a channel view, or marks a
   voice or round note listened in a DM or group, and never consumes
   view-once media unless told to.
+- **Job action `comment`.** Comments under the channel post that triggered
+  the job, by replying to the post's copy in the linked discussion group,
+  after typing in that thread. Same keys as `reply`; one comment per album;
+  1 per 15 s and at most 60 an hour by default. `reply` could not do this: in
+  a channel it is refused for a subscriber and publishes a post for an admin.
+- **`message thread get <channel> <msg_id>`** names the discussion group and
+  the thread root of a post, also when it has no comments yet.
 - **Knobs on every action, or on the job as a default:** `delay` (a random
   delay from when the event arrived, which never blocks the bus), `percent`,
   `presence` (`leave`, `blip`, `session`, with optional `quiet_hours`),
@@ -146,6 +168,31 @@ codes documented in `AGENT.md` are the public API.
 - **An upload failure reports its real error.** The "sending a file..."
   broadcast swallowed errors from the upload it wrapped and failed with a
   GENERIC "generator didn't stop after athrow()" (exit 1) instead.
+
+- **Comments on an album go to the right message.** `message send
+  --comment-to`, `message thread list` and `message thread disable` took the
+  album's last copy in the discussion group for the thread root; it is the
+  first. A post without comments now says so instead of "the message ID used
+  in the peer was invalid", and `thread list` on a message that is not a
+  channel post reads its replies instead of failing.
+- **Slow mode in one chat no longer stalls a job's other chats.** It held the
+  account's whole queue for that action and doubled its spacing; now only the
+  message concerned waits.
+
+- **The scheduled drawer is read whole, and `get --scheduled` finds its
+  messages** (#71). `message list --scheduled` stopped at the first message
+  whose id broke date order, so a drawer filled out of date order came back
+  cut short (23 of 38, or 1 with `--reverse`), `-n` had no effect and the
+  cursor returned the same page forever. `message get --scheduled` looked the
+  id up in the ordinary history and always answered `NOT_FOUND`. Telethon's
+  `iter_messages(scheduled=True)` applies history's id-order stop rule to a
+  reply the server sorts by send time, and its ids path ignores `scheduled`.
+  Both now use `messages.getScheduledHistory` / `getScheduledMessages`
+  directly: the list is the whole drawer (at most 100) in one page, newest
+  send time first (`--reverse` for oldest), with `--since`, `--until`,
+  `--after-id` and `--before-id` applied locally. `message search
+  --scheduled` filters the same drawer.
+
 - **`tlgr daemon restart` completes, and the stopped daemon exits.** With a
   `tlgr watch` (or any `events.watch` stream) attached, a stop drained for
   the config's `drain_seconds` (30s) instead of the `--grace` the client

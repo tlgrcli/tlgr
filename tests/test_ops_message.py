@@ -26,6 +26,8 @@ from tlgr.core.errors import (
 )
 
 ALICE = 4242
+BOB = 4343
+BASIC = 320
 CHANNEL = 5150
 CHANNEL_ID = -1000000000000 - CHANNEL
 
@@ -79,6 +81,91 @@ class TestSend:
         assert request.message == "🎉 loud"
         bold = [e for e in request.entities if type(e).__name__ == "MessageEntityBold"]
         assert bold and bold[0].offset == 3, "the emoji must count as two units"
+
+    async def test_a_formatted_date_entity_is_sent_with_its_date(
+        self, live_daemon, client, in_thread, peers
+    ):
+        """The constructor needs `date`; without it the entity was silently dropped."""
+        import json
+        from datetime import datetime, timezone
+
+        entities = [
+            {
+                "type": "formatted_date",
+                "offset": 8,
+                "length": 11,
+                "date": "2026-09-13T17:00:00Z",
+                "short_date": True,
+                "short_time": True,
+            }
+        ]
+        sent = await result(
+            client,
+            in_thread,
+            "message.send",
+            {"chat": "@alice", "text": "meet on 13/09 17:00", "entities": json.dumps(entities)},
+        )
+        request = peers.called("SendMessageRequest")[0]
+        [chip] = request.entities
+        assert type(chip).__name__ == "MessageEntityFormattedDate"
+        assert chip.date == datetime(2026, 9, 13, 17, 0, tzinfo=timezone.utc)
+        assert (chip.short_date, chip.short_time, chip.long_date) == (True, True, None)
+        assert bytes(chip), "the entity must serialise as a real TL object"
+        assert sent["entities"] == [
+            {
+                "type": "formatted_date",
+                "offset": 8,
+                "length": 11,
+                "date": "2026-09-13T17:00:00Z",
+                "date_unix": 1789318800,
+                "short_time": True,
+                "short_date": True,
+            }
+        ]
+
+    async def test_a_formatted_date_entity_without_a_date_is_a_usage_error(
+        self, live_daemon, client, in_thread, peers
+    ):
+        import json
+
+        entities = [{"type": "formatted_date", "offset": 0, "length": 5}]
+        with pytest.raises(Exception) as caught:
+            await result(
+                client,
+                in_thread,
+                "message.send",
+                {"chat": "@alice", "text": "13/09", "entities": json.dumps(entities)},
+            )
+        assert classify(caught.value).exit_code == EXIT_USAGE
+        assert not peers.called("SendMessageRequest")
+
+    async def test_a_received_date_chip_keeps_its_date(self, live_daemon, client, in_thread, peers):
+        from datetime import datetime, timezone
+
+        from telethon.tl import types
+
+        message = peers.add_message(ALICE, "see you Monday", message_id=900)
+        message.entities = [
+            types.MessageEntityFormattedDate(
+                offset=8,
+                length=6,
+                date=datetime(2026, 9, 14, 9, 30, tzinfo=timezone.utc),
+                day_of_week=True,
+                relative=False,
+            )
+        ]
+        got = await result(client, in_thread, "message.get", {"chat": "@alice", "msg_id": 900})
+        row = got[0] if isinstance(got, list) else got
+        assert row["entities"] == [
+            {
+                "type": "formatted_date",
+                "offset": 8,
+                "length": 6,
+                "date": "2026-09-14T09:30:00Z",
+                "date_unix": 1789378200,
+                "day_of_week": True,
+            }
+        ]
 
     async def test_the_default_parse_mode_is_none(self, live_daemon, client, in_thread, peers):
         """COR-21: v1 silently ate underscores and asterisks."""
@@ -348,6 +435,80 @@ class TestEditDeleteForward:
         assert deleted["ids"] == [102, 103]
         assert history.find(ALICE, 102) is None
 
+    async def test_delete_refuses_an_id_from_another_private_chat(
+        self, live_daemon, client, in_thread, history
+    ):
+        """DMs share one id counter: 201 "in @alice" would delete Bob's message."""
+        from fake_telethon import make_user
+
+        history.add_user(make_user(BOB, username="bobby"))
+        history.add_message(BOB, "bob's message", message_id=201)
+        with pytest.raises(Exception) as caught:
+            await result(
+                client, in_thread, "message.delete", {"chat": "@alice", "msg_id": ["102", "201"]}
+            )
+        error = classify(caught.value)
+        assert error.exit_code == EXIT_NOT_FOUND
+        assert "201" in error.message and "102" not in error.message
+        assert history.find(BOB, 201) is not None
+        assert history.find(ALICE, 102) is not None
+        assert not history.called("delete_messages")
+
+    async def test_delete_in_a_basic_group_checks_ids_too(
+        self, live_daemon, client, in_thread, history
+    ):
+        from datetime import datetime, timezone
+
+        from telethon.tl import types
+
+        history.chats[BASIC] = types.Chat(
+            id=BASIC,
+            title="Old crew",
+            photo=types.ChatPhotoEmpty(),
+            participants_count=3,
+            date=datetime.now(timezone.utc),
+            version=1,
+        )
+        history.add_message(-BASIC, "group message", message_id=301)
+        with pytest.raises(Exception) as caught:
+            await result(
+                client, in_thread, "message.delete", {"chat": str(-BASIC), "msg_id": ["104"]}
+            )
+        assert classify(caught.value).exit_code == EXIT_NOT_FOUND
+        assert history.find(ALICE, 104) is not None
+        deleted = await result(
+            client, in_thread, "message.delete", {"chat": str(-BASIC), "msg_id": ["301"]}
+        )
+        assert deleted["ids"] == [301]
+        assert history.find(-BASIC, 301) is None
+
+    async def test_a_range_skips_ids_that_belong_to_other_chats(
+        self, live_daemon, client, in_thread, history
+    ):
+        from fake_telethon import make_user
+
+        # 104 is Bob's: the account-wide counter interleaves the two DMs.
+        history.add_user(make_user(BOB, username="bobby"))
+        history.messages[ALICE] = [m for m in history.history(ALICE) if m.id != 104]
+        history.add_message(BOB, "bob's message", message_id=104)
+        envelope = await call(
+            client, in_thread, "message.delete", {"chat": "@alice", "msg_id": ["102-105"]}
+        )
+        assert envelope["result"]["ids"] == [102, 103, 105]
+        assert envelope["result"]["skipped"] == [104]
+        assert any("skipped" in w for w in envelope["meta"]["warnings"])
+        assert history.find(BOB, 104) is not None
+        assert history.find(ALICE, 103) is None
+
+    async def test_a_channel_delete_is_not_checked(self, live_daemon, client, in_thread, history):
+        """Channels number their own messages; the peer is honoured there."""
+        history.add_message(CHANNEL_ID, "post", message_id=7)
+        await result(
+            client, in_thread, "message.delete", {"chat": str(CHANNEL_ID), "msg_id": ["7", "8"]}
+        )
+        assert history.find(CHANNEL_ID, 7) is None
+        assert history.called("delete_messages")[0]["ids"] == [7, 8]
+
     async def test_delete_needs_ids_or_a_sender(self, live_daemon, client, in_thread, history):
         with pytest.raises(Exception) as caught:
             await result(client, in_thread, "message.delete", {"chat": "@alice"})
@@ -414,6 +575,91 @@ class TestPinAndRead:
         history.read_inbox[ALICE] = 103
         page = await call(client, in_thread, "message.list", {"chat": "@alice", "unread": True})
         assert [item["id"] for item in page["result"]] == [105, 104]
+
+
+class TestScheduledDrawer:
+    """#71: the drawer is served by date, and ids and dates are unrelated.
+
+    Two batches scheduled one after the other, whose send times interleave:
+    a daily 08:00 run first (lower ids), then a daily 06:30 run (higher ids).
+    Telethon's history iterator stopped at the first id that broke its order.
+    """
+
+    @pytest.fixture
+    async def drawer(self, live_daemon, client, in_thread, history):
+        sent: dict[str, int] = {}
+        for batch, hour in (("a", "08:00"), ("b", "06:30")):
+            for day in range(1, 5):
+                text = f"{batch}{day}"
+                out = await result(
+                    client,
+                    in_thread,
+                    "message.send",
+                    {"chat": "@alice", "text": text, "schedule": f"2099-01-0{day}T{hour}:00Z"},
+                )
+                sent[text] = out["id"]
+        return sent
+
+    async def test_list_returns_the_whole_drawer_by_send_time(self, client, in_thread, drawer):
+        page = await call(client, in_thread, "message.list", {"chat": "@alice", "scheduled": True})
+        texts = [item["text"] for item in page["result"]]
+        assert texts == ["a4", "b4", "a3", "b3", "a2", "b2", "a1", "b1"]
+        assert all(item["scheduled"] for item in page["result"])
+        assert page["page"]["has_more"] is False
+
+    async def test_reverse_is_oldest_send_time_first(self, client, in_thread, drawer):
+        page = await call(
+            client,
+            in_thread,
+            "message.list",
+            {"chat": "@alice", "scheduled": True, "reverse": True},
+        )
+        assert [item["text"] for item in page["result"]][:3] == ["b1", "a1", "b2"]
+        assert len(page["result"]) == 8
+
+    async def test_the_time_window_applies_to_send_time(self, client, in_thread, drawer):
+        page = await call(
+            client,
+            in_thread,
+            "message.list",
+            {
+                "chat": "@alice",
+                "scheduled": True,
+                "since": "2099-01-02T00:00:00Z",
+                "until": "2099-01-03T00:00:00Z",
+            },
+        )
+        assert [item["text"] for item in page["result"]] == ["a2", "b2"]
+
+    async def test_the_ordinary_history_is_not_mixed_in(self, client, in_thread, drawer):
+        page = await call(client, in_thread, "message.list", {"chat": "@alice"})
+        assert [item["id"] for item in page["result"]] == [105, 104, 103, 102, 101]
+
+    async def test_get_finds_a_scheduled_message(self, client, in_thread, drawer):
+        out = await result(
+            client,
+            in_thread,
+            "message.get",
+            {"chat": "@alice", "msg_id": drawer["b3"], "scheduled": True},
+        )
+        assert out["text"] == "b3"
+        assert out["scheduled"] is True
+
+    async def test_get_does_not_answer_from_the_history(self, client, in_thread, drawer):
+        with pytest.raises(Exception) as caught:
+            await result(
+                client,
+                in_thread,
+                "message.get",
+                {"chat": "@alice", "msg_id": 103, "scheduled": True},
+            )
+        assert classify(caught.value).exit_code == EXIT_NOT_FOUND
+
+    async def test_search_looks_in_the_drawer(self, client, in_thread, drawer):
+        page = await call(
+            client, in_thread, "message.search", {"chat": "@alice", "query": "b", "scheduled": True}
+        )
+        assert [item["text"] for item in page["result"]] == ["b4", "b3", "b2", "b1"]
 
 
 class TestSmallSurfaces:
@@ -570,3 +816,91 @@ class TestTheErrorTableEndToEnd:
         assert envelope["ok"] is True
         assert envelope["result"]["already"] is True
         assert envelope["meta"]["already"] is True
+
+
+GROUP = 6000
+GROUP_ID = -1000000000000 - GROUP
+
+
+class TestCommentThreads:
+    """A post's comments live under its copy in the linked discussion group."""
+
+    @pytest.fixture
+    def discussion(self, peers, world):
+        from fake_telethon import make_channel
+
+        world.add_channel(make_channel(GROUP, title="News chat", megagroup=True))
+        for message_id in (900, 901, 902):
+            world.add_message(GROUP_ID, "copy", message_id=message_id)
+        world.discussions[(CHANNEL_ID, 40)] = (GROUP_ID, [900])
+        # An album of two: the server lists its copies newest first.
+        world.discussions[(CHANNEL_ID, 41)] = (GROUP_ID, [901, 902])
+        return world
+
+    async def test_get_names_the_group_and_the_root(
+        self, live_daemon, client, in_thread, discussion
+    ):
+        thread = await result(
+            client, in_thread, "message.thread.get", {"chat": str(CHANNEL_ID), "msg_id": 40}
+        )
+        assert (thread["discussion_chat_id"], thread["root_id"]) == (GROUP_ID, 900)
+        assert (thread["chat_id"], thread["msg_id"]) == (CHANNEL_ID, 40)
+
+    async def test_an_album_thread_hangs_off_its_first_message(
+        self, live_daemon, client, in_thread, discussion
+    ):
+        thread = await result(
+            client, in_thread, "message.thread.get", {"chat": str(CHANNEL_ID), "msg_id": 41}
+        )
+        assert thread["root_id"] == 901
+
+    @pytest.mark.parametrize(("post", "root"), [(40, 900), (41, 901)])
+    async def test_comment_to_replies_to_the_root(
+        self, live_daemon, client, in_thread, discussion, post, root
+    ):
+        sent = await result(
+            client,
+            in_thread,
+            "message.send",
+            {"chat": str(CHANNEL_ID), "text": "nice", "comment_to": post},
+        )
+        assert sent["chat_id"] == GROUP_ID
+        request = discussion.called("SendMessageRequest")[0]
+        assert request.peer.channel_id == GROUP
+        assert request.reply_to.reply_to_msg_id == root
+
+    @pytest.mark.parametrize(
+        ("op", "request_"),
+        [
+            ("message.thread.get", {"msg_id": 99}),
+            ("message.send", {"text": "nice", "comment_to": 99}),
+        ],
+    )
+    async def test_no_thread_says_what_that_means(
+        self, live_daemon, client, in_thread, discussion, op, request_
+    ):
+        with pytest.raises(Exception) as caught:
+            await result(client, in_thread, op, {"chat": str(CHANNEL_ID), **request_})
+        assert classify(caught.value).exit_code == EXIT_NOT_FOUND
+        assert "no comment thread" in str(caught.value)
+        assert not discussion.called("SendMessageRequest")
+
+    async def test_thread_list_falls_back_to_the_chat_itself(
+        self, live_daemon, client, in_thread, discussion
+    ):
+        """MSG_ID_INVALID means "not a mapped post"; it used to end the command."""
+        items = await result(
+            client, in_thread, "message.thread.list", {"chat": str(GROUP_ID), "root_id": 99}
+        )
+        assert items == []
+
+    async def test_thread_disable_deletes_the_root_copy(
+        self, live_daemon, client, in_thread, discussion
+    ):
+        await result(
+            client,
+            in_thread,
+            "message.thread.disable",
+            {"chat": str(CHANNEL_ID), "msg_id": 41},
+        )
+        assert [m.id for m in discussion.history(GROUP_ID)] == [900, 902]

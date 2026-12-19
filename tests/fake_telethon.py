@@ -521,6 +521,8 @@ class World:
     read_inbox: dict[int, int] = field(default_factory=dict)
     read_outbox: dict[int, int] = field(default_factory=dict)
     pinned: dict[int, set[int]] = field(default_factory=dict)
+    #: (marked channel id, post id) → (marked group id, ids of its copies there).
+    discussions: dict[tuple[int, int], tuple[int, list[int]]] = field(default_factory=dict)
     #: The update state a session would hold: `{entity_id: (pts, qts, seq)}`,
     #: with entity 0 as the common box. `sync status` and `sync reset` read
     #: and write it exactly where Telethon's SQLiteSession keeps it.
@@ -1294,6 +1296,9 @@ class World:
             action=action,
         )
         self.call_log.append(message)
+        # A call is a service message in the DM too, which is what lets
+        # `call log delete` check the id belongs to that chat.
+        self.history(chat_id).append(message)
         return message
 
     # -- the administration world ------------------------------------------
@@ -1595,6 +1600,7 @@ class FakeTelegramClient:
         message.silent = bool(getattr(request, "silent", False))
         if getattr(request, "schedule_date", None) is not None:
             message._scheduled = True
+            message.date = request.schedule_date
         return message
 
     def _raw_SendMessageRequest(self, request: Any) -> types.Updates:
@@ -1680,6 +1686,24 @@ class FakeTelegramClient:
 
     def _raw_DeleteScheduledMessagesRequest(self, request: Any) -> types.Updates:
         return self._updates()
+
+    def _drawer(self, peer: Any) -> list[types.Message]:
+        chat_id = self._chat_id(peer)
+        return [m for m in self.world.history(chat_id) if getattr(m, "_scheduled", False)]
+
+    def _raw_GetScheduledHistoryRequest(self, request: Any) -> types.messages.Messages:
+        """The whole drawer in one reply, newest *send time* first, as the server
+        orders it: ids and dates are unrelated here, which is what #71 was about."""
+        epoch = datetime.fromtimestamp(0, timezone.utc)
+        drawer = sorted(
+            self._drawer(request.peer), key=lambda m: (m.date or epoch, m.id), reverse=True
+        )
+        return types.messages.Messages(messages=drawer, chats=[], users=[], topics=[])
+
+    def _raw_GetScheduledMessagesRequest(self, request: Any) -> types.messages.Messages:
+        by_id = {m.id: m for m in self._drawer(request.peer)}
+        found = [by_id[int(i)] for i in request.id if int(i) in by_id]
+        return types.messages.Messages(messages=found, chats=[], users=[], topics=[])
 
     def _raw_SendScheduledMessagesRequest(self, request: Any) -> types.Updates:
         chat_id = self._chat_id(request.peer)
@@ -4395,6 +4419,23 @@ class FakeTelegramClient:
         self.world.topics.get(chat_id, {}).pop(int(request.top_msg_id), None)
         return types.messages.AffectedHistory(pts=1, pts_count=1, offset=0)
 
+    def _raw_GetDiscussionMessageRequest(self, request: Any) -> Any:
+        """The copies of a post in the discussion group, newest first.
+
+        An album answers with every copied message; the thread hangs off the
+        oldest, which is the *last* one here. No thread is MSG_ID_INVALID.
+        """
+        from telethon import errors
+
+        found = self.world.discussions.get((self._chat_id(request.peer), int(request.msg_id)))
+        if found is None:
+            raise errors.MsgIdInvalidError(request=request)
+        group, ids = found
+        copies = [m for m in self.world.history(group) if m.id in ids]
+        return types.messages.DiscussionMessage(
+            messages=sorted(copies, key=lambda m: -m.id), unread_count=0, chats=[], users=[]
+        )
+
     def _raw_ReadDiscussionRequest(self, request: Any) -> bool:
         return True
 
@@ -4846,9 +4887,19 @@ class FakeTelegramClient:
     async def delete_messages(self, entity: Any, message_ids: Any, revoke: bool = True) -> Any:
         chat_id = self._chat_id(entity)
         wanted = {int(i) for i in ([message_ids] if isinstance(message_ids, int) else message_ids)}
-        history = self.world.history(chat_id)
-        removed = [m for m in history if m.id in wanted]
-        self.world.messages[chat_id] = [m for m in history if m.id not in wanted]
+        # Like Telegram: a channel numbers its own messages and
+        # `channels.deleteMessages` honours it, but for any other peer
+        # Telethon sends `messages.deleteMessages(id=[...])` with no peer, and
+        # the ids are account-wide: whatever chat holds them loses them.
+        if chat_id <= -1000000000000:
+            scope = [chat_id]
+        else:
+            scope = [c for c in self.world.messages if c > -1000000000000]
+        removed = []
+        for chat in scope:
+            history = self.world.history(chat)
+            removed.extend(m for m in history if m.id in wanted)
+            self.world.messages[chat] = [m for m in history if m.id not in wanted]
         self.world.calls.append(
             ("delete_messages", {"chat_id": chat_id, "ids": sorted(wanted), "revoke": revoke})
         )

@@ -23,8 +23,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import logging
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -101,12 +103,15 @@ class DaemonContext:
         The file pipeline lives in `daemon/files.py` and `ops/` may not import
         `daemon/` (§2.2), so the daemon hands it over the same way it hands
         over the resolver and the limiter: as a service on the context.
-        """
-        from pathlib import Path
 
+        Every upload passes through here, so this is where a file under the
+        tlgr home (a session, `ipc.token`) is refused (`guard_outbound_file`).
+        """
+        from tlgr.core.paths import guard_outbound_file
         from tlgr.daemon.files import UploadPlan, upload
 
-        return await upload(self.client, UploadPlan(source=Path(path), **kwargs))
+        source = guard_outbound_file(path)
+        return await upload(self.client, UploadPlan(source=source, **kwargs))
 
     async def download_file(
         self,
@@ -198,8 +203,16 @@ def resolve_spec(op_id: str) -> OperationSpec:
     return spec
 
 
-def _peer_ref_fields(request: type[msgspec.Struct]) -> dict[str, bool]:
-    """`{field name: is a list}` for every field typed as a `PeerRef`."""
+@functools.cache
+def _peer_ref_fields(request: type[msgspec.Struct]) -> Mapping[str, bool]:
+    """`{field name: is a list}` for every field typed as a `PeerRef`.
+
+    Cached per request type, because it runs on every `/v1/op` call and the
+    request structs use postponed annotations, so `get_type_hints` would
+    `eval` every annotation string each time. The answer depends on the type
+    alone. It is handed out as a read-only view, since every caller shares
+    the one cached mapping.
+    """
     import types as pytypes
     import typing
 
@@ -223,7 +236,7 @@ def _peer_ref_fields(request: type[msgspec.Struct]) -> dict[str, bool]:
             break
         if node is PeerRef:
             out[name] = repeated
-    return out
+    return pytypes.MappingProxyType(out)
 
 
 def normalise_peer_refs(spec: OperationSpec, payload: dict[str, Any]) -> dict[str, Any]:

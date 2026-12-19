@@ -95,7 +95,8 @@ class SessionManager:
         api_id, api_hash = self.accounts.load_credentials(alias)
         if not api_id or not api_hash:
             raise ConfigurationError(
-                f"account {alias!r} has no API credentials. Run: tlgr account add --alias {alias}"
+                f"account {alias!r} has no API credentials and no default is saved. "
+                "Run: tlgr auth api set"
             )
         identity = load_identity(
             self.paths.base,
@@ -135,6 +136,7 @@ class SessionManager:
             on_state=on_state,
             on_client=self._on_client,
             state_save_interval=self.config.daemon.state_save_interval,
+            catch_up_interval=self.config.daemon.catch_up_interval,
             presence=self.config.presence.mode,
             resync_depth=self.config.daemon.resync_depth,
             peers_path=self.paths.peers_db(alias),

@@ -9,6 +9,54 @@ codes documented in `AGENT.md` are the public API.
 
 ### Added
 
+- **Save your app credentials once: `tlgr auth api set`.** Every login needs
+  an `api_id`/`api_hash` from my.telegram.org, and tlgr used to ask for them
+  again for every account you added. Now you register one app, save it, and
+  every later `auth send-code`, `auth qr`, `account add` and `account import`
+  uses it without `--api-id`:
+
+  ```bash
+  tlgr auth api set          # at a terminal: walks you through my.telegram.org, hides the hash
+  tlgr auth api set 1234567 --api-hash-env TLGR_API_HASH   # scripted
+  tlgr auth api get          # what is saved, hash masked; register_url when nothing is
+  tlgr auth api unset        # forget it
+  ```
+
+  The pair lives in `~/.tlgr/api.json` at 0600. Flags on a login still win.
+  Each login keeps copying the pair into the account's own `config.json`, so
+  changing the default later never moves an existing account to another app.
+  An account with no credentials of its own now falls back to the default
+  instead of refusing to start.
+
+- **tlgr refuses the api_ids of Telegram's own apps.** Telegram Desktop,
+  Android, iOS, macOS, Web and Telegram X credentials are published in build
+  files and get copied into third-party tools. Logging in with them breaks
+  Telegram's API terms and gets accounts banned, so `auth api set` and every
+  login now stop with exit 2 and say where to register instead. A hash that
+  is not 32 hex characters is refused the same way, before it can surface as
+  a confusing `API_ID_INVALID`.
+
+- **`[daemon] catch_up_interval`: a periodic catch-up.** Off by default
+  (`0`). When set, each online account asks for missed updates (one
+  `getDifference`) every that many seconds, which bounds how late an update
+  missed on a flaky network can reach `watch`, webhooks and jobs. Values
+  below 30 are raised to 30.
+
+- **People by name: `contact alias set|list|remove`.** Save what the user
+  calls someone (`tlgr contact alias set "Sara" @sara_a`), then use
+  `name:Sara`, or a non-ASCII or multi-word name as is, anywhere a chat or
+  user is accepted, gateway job filters included. Only the exact saved
+  wording resolves (case, Unicode width, ZWNJ, Arabic/Persian ye and kaf,
+  diacritics and spacing are normalized); anything else exits 2 with the new
+  code `PEER_NEEDS_USER`, sends nothing, and lists lookalike aliases and
+  contacts in `error.details.candidates` so the agent can ask the user, save
+  the answer and retry once. Aliases are per account and owner-only;
+  repointing needs `--replace`. A bare ASCII word that is a valid username
+  still means that username; if it is also a saved alias it is refused as
+  ambiguous rather than guessed. See `AGENT.md`, "People by name".
+- **`error.details`:** an optional structured object on errors a caller acts
+  on. Absent unless set, so the existing error shape is unchanged.
+
 - **`tlgr batch`: many operations from one process.** Reads JSONL
   (`{"op": "message.send", "params": {...}, "account": "...", "id": ...}`)
   from stdin or a file, runs the lines in order over the existing transport,
@@ -96,6 +144,30 @@ codes documented in `AGENT.md` are the public API.
 
 ### Changed
 
+- **A `[policy]` typo stops the daemon instead of failing open.** Every
+  `allow` / `deny` entry is checked against the operation registry (ids,
+  aliases, groups, `x.*` globs and `*:<class>`), and an unknown key in
+  `[policy]` is an error. Either one stops the daemon from starting, fails
+  `tlgr daemon reload` (the running policy stays), and is reported by
+  `tlgr config validate`, with a suggestion: `deny = ["mesage.delete"]` used
+  to deny nothing. Other sections stay lenient about unknown keys.
+- **`*:read` no longer includes credentials.** Operations that print or mint
+  something granting access (`account export`, `auth code list`,
+  `auth autologin-url get`, `user link`, `bot token export`,
+  `account password temp`, `webhook get`) are tagged `bearer-credential` and
+  form the new `*:credential` class. Allow them by name, group,
+  `*:credential` or `*`. A registry lint keeps new ones tagged.
+- **`--enable-commands` understands class entries.** The CLI check now uses
+  the daemon's matcher, so `--enable-commands '*:read'` allows reads instead
+  of blocking everything.
+- **Files under the tlgr home are never uploaded or sent as text.** Uploads
+  and every flag that reads a file as message content (`--caption-file`,
+  `--vcard`, `--areas`, call and bot payload files, ...) refuse a path inside
+  the tlgr home, symlinks resolved, with exit 6; `downloads/` is exempt.
+- **Human and `--plain` output strip terminal escape sequences** (C0/C1
+  controls, ESC and OSC sequences with their payloads, bidi overrides) from
+  text other people wrote. `--json` is unchanged.
+
 - **Telethon 1.46 (API layer 233) is required.** It was `~=1.44.0`, layer 227.
   `git pull` alone is not enough for an existing install: the dependency has to
   be reinstalled (`docs/UPGRADING.md`). Session files carry over unchanged.
@@ -134,6 +206,43 @@ codes documented in `AGENT.md` are the public API.
   `job disable` also drops what the job had queued.
 
 ### Fixed
+
+- **`API_ID_INVALID` and `API_ID_PUBLISHED_FLOOD` name the fix.** Both used
+  to exit 1 with no hint. They are now `CONFIG_ERROR` (exit 10) and point at
+  `tlgr auth api get` / `tlgr auth api set`.
+
+- **Secret flag errors spell the flag the way you typed it.** A missing
+  variable said `--api_hash-env names X`; it now says `--api-hash-env`.
+
+- **Updates missed during a connection drop arrive right after the
+  reconnect.** The catch-up hook wrapped `client._handle_auto_reconnect`, but
+  Telethon's sender keeps the method it was given at construction, so the
+  hook never ran and missed messages waited up to 15 minutes for Telethon's
+  no-updates timer. It now wraps the callback the sender calls. The client
+  was also built with `connection_retries=None`, which Telethon reads as
+  retry forever once a second: the supervisor's backoff never ran, a drop
+  never showed as `degraded`, and a daemon started without network stayed
+  in `starting`. Telethon now retries once and then hands the outage to the
+  supervisor, which tears down the dead connection before reconnecting and
+  catches up. Stopping an account that never connected no longer overwrites
+  the session's saved update state with zeros (which made the next start
+  skip everything missed while down). The full dialog sweep now runs in the
+  background once the account is online, instead of holding a large account
+  in `starting` for minutes after every restart.
+
+- **`media storage clear --chat` stays inside the downloads directory.**
+  `--chat /` or `--chat ../..` was joined onto the root and walked, deleting
+  files anywhere the user could write. It now takes one directory name and
+  refuses anything that leads out of the root, symlinks included. It also
+  refuses to run at all when the downloads directory or the tlgr home
+  resolves to `/`, your home directory or one of its parents, or when the
+  downloads directory is not inside the tlgr home; resolves every file right
+  before deleting it and skips any whose real path is outside the root
+  (`skipped_outside`); and reports files it could not delete
+  (`failed_files`, `failures`) instead of silently ignoring them.
+- **An upload failure reports its real error.** The "sending a file..."
+  broadcast swallowed errors from the upload it wrapped and failed with a
+  GENERIC "generator didn't stop after athrow()" (exit 1) instead.
 
 - **Comments on an album go to the right message.** `message send
   --comment-to`, `message thread list` and `message thread disable` took the

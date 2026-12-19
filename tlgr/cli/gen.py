@@ -14,7 +14,7 @@ import asyncio
 import types
 import typing
 import uuid
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -50,6 +50,7 @@ __all__ = [
     "LocalContext",
     "build_click_tree",
     "build_command",
+    "request_from_params",
     "run_live",
     "run_op",
     "set_dispatcher",
@@ -152,6 +153,11 @@ def run_op(spec: OperationSpec, request: msgspec.Struct, state: CliState) -> dic
     # A local operation must not go looking for an account at all: reading the
     # active alias to attach it to `tlgr schema` would be a lie about what ran.
     account = resolve_account(state) if spec.needs_account else state.account
+    # The daemon dispatcher reads the account off `state`, so the resolved
+    # alias has to land there. Keeping it in a local only sent `account: ""`,
+    # and the daemon (which never picks one) refused every command that relied
+    # on `TLGR_ACCOUNT`, the configured default or the active alias.
+    state.account = account
     request_id = uuid.uuid4().hex
 
     # The dry-run short-circuit lives here, before any implementation runs, so
@@ -483,11 +489,77 @@ def _build_request(spec: OperationSpec, fields: list[_Field], values: dict[str, 
         raise UsageError(message, field=field) from exc
 
 
-def build_command(
-    spec: OperationSpec, *, name: str | None = None, hidden: bool = False
-) -> click.Command:
-    """Turn one spec into one Click command."""
+def request_from_params(spec: OperationSpec, params: Mapping[str, Any]) -> Any:
+    """Build *spec*'s request from a JSON-style mapping, parsed as the CLI parses.
+
+    Keys are request field names (`reply_to`; `reply-to` is accepted too), the
+    same names `tlgr schema` and the reference docs show. A string value goes
+    through the Click type its flag would use, so `"@alice"`, `"-90m"` and a
+    `t.me/…/42` link mean what they mean on the command line, and a bad one
+    is the same USAGE error naming the same field. Structured values (numbers,
+    booleans, objects) are handed to msgspec as they are.
+
+    A secret is never accepted inline: only `<name>_env` and `<name>_file`,
+    as on the command line. `-` (stdin or stdout) is refused for path and JSON
+    fields, because the caller of this function is reading stdin itself.
+    """
     fields = _fields(spec.request)
+    by_name = {f.name: f for f in fields}
+    secrets = {f.name for f in fields if f.cli.get("secret")}
+    values: dict[str, Any] = {}
+    for key, value in params.items():
+        name = str(key).replace("-", "_")
+        if name in secrets:
+            raise UsageError(
+                f"{name} is a secret and is never accepted inline; "
+                f"pass {name}_env or {name}_file instead",
+                field=name,
+            )
+        if any(name in (f"{s}_env", f"{s}_file") for s in secrets):
+            values[name] = value
+            continue
+        if any(name == f"{s}_stdin" for s in secrets):
+            raise UsageError(f"{name} reads stdin, which is not available here", field=name)
+        found = by_name.get(name)
+        if found is None:
+            known = ", ".join(sorted(by_name)) or "none"
+            raise UsageError(
+                f"{spec.id} has no parameter {key!r} (known: {known})",
+                field=str(key),
+            )
+        values[name] = _coerce_param(found, value)
+    return _build_request(spec, fields, values)
+
+
+def _coerce_param(f: _Field, value: Any) -> Any:
+    """One mapping value as the Click parameter for *f* would have produced it."""
+    if value is None:
+        return None
+    kind = str(f.cli.get("kind", ""))
+    click_type = _click_type(f.base, kind, f.cli.get("choices") or ())
+
+    def one(item: Any) -> Any:
+        if kind in ("path", "json") and item == "-":
+            raise UsageError(
+                f"{f.name}: '-' means stdin/stdout, which is not available here",
+                field=f.name,
+            )
+        if kind == "json" and not isinstance(item, str):
+            return msgspec.json.encode(item).decode()
+        if isinstance(item, (dict, list)) or (f.base is bool and isinstance(item, bool)):
+            return item
+        try:
+            return click_type.convert(item, None, None)
+        except click.BadParameter as exc:
+            raise UsageError(f"{f.name}: {exc.format_message()}", field=f.name) from exc
+
+    if f.container in (list, tuple, set):
+        return [one(item) for item in (value if isinstance(value, list) else [value])]
+    return one(value)
+
+
+def _parameters(spec: OperationSpec, fields: list[_Field]) -> list[click.Parameter]:
+    """The spec's own parameters, before the global flags are attached."""
     parameters: list[click.Parameter] = []
     positional = sorted(
         (f for f in fields if f.cli.get("role") == "arg"), key=lambda f: int(f.cli.get("pos", 0))
@@ -511,8 +583,22 @@ def build_command(
                 ["--dry-run", "-n"], is_flag=True, default=None, help="Do not actually do it."
             )
         )
+    return parameters
+
+
+def build_command(
+    spec: OperationSpec, *, name: str | None = None, hidden: bool = False
+) -> click.Command:
+    """Turn one spec into one Click command.
+
+    The parameters are not built here: `OpCommand` builds them the first time
+    its `params` is read. Reading a request's fields evaluates its annotations,
+    and doing that for all thousand commands is what made every invocation,
+    `--help` included, pay for the whole tree.
+    """
 
     def callback(**values: Any) -> None:
+        fields = command.request_fields()
         ctx = click.get_current_context()
         state = state_from(ctx, values)
         if spec.destructive and not state.dry_run:
@@ -565,14 +651,13 @@ def build_command(
     command = OpCommand(
         spec,
         name=name or spec.verb,
-        params=parameters,
         callback=callback,
         help=_help_text(spec),
         short_help=spec.summary,
         epilog=_epilog(spec),
         hidden=hidden or bool(spec.deprecated),
     )
-    return add_global_options(command)
+    return command
 
 
 class OpCommand(click.Command):
@@ -583,11 +668,42 @@ class OpCommand(click.Command):
     (UX-02), the exit code from the §7.2 table — apply to registry-generated
     commands only. Every unmigrated v1 command keeps v1's error output until
     its own group PR moves it.
+
+    `params` is built from the spec on first read: the request's own
+    parameters, then anything passed to the constructor, then the global
+    flags, which is the order `build_command` used to assemble eagerly.
     """
 
+    _params: list[click.Parameter]
+
     def __init__(self, spec: OperationSpec, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
         self.spec = spec
+        self._fields: list[_Field] | None = None
+        # Set before `super().__init__`, which assigns `params`.
+        self._params_pending = True
+        super().__init__(*args, **kwargs)
+
+    @property
+    def params(self) -> list[click.Parameter]:
+        if self._params_pending:
+            self._params_pending = False
+            try:
+                self._params = _parameters(self.spec, self.request_fields()) + self._params
+                add_global_options(self)
+            except BaseException:
+                self._params_pending = True
+                raise
+        return self._params
+
+    @params.setter
+    def params(self, value: list[click.Parameter]) -> None:
+        self._params = value
+
+    def request_fields(self) -> list[_Field]:
+        """The request's fields, read once per command."""
+        if self._fields is None:
+            self._fields = _fields(self.spec.request)
+        return self._fields
 
     def _wants_json(self, ctx: click.Context | None, args: Sequence[str] = ()) -> bool:
         if "--json" in args:
@@ -687,4 +803,40 @@ def build_click_tree(
             if path == spec.path:
                 continue
             _place(root, path, build_command(spec))
+    for spec in specs:
+        if "group-default" in spec.tags:
+            _default_leaf(root, spec.path)
     return root
+
+
+def _default_leaf(root: dict[str, Any], path: Sequence[str]) -> None:
+    """Let the group above *path* run it when no subcommand is given.
+
+    `tlgr job queue` lists the queue and `tlgr job queue cancel` cancels from
+    it. The registry cannot spell that with ids (an id may not also be a
+    group), so the list op is `job.queue.list`, tagged `group-default`, and
+    its group invokes it when called bare. Options still go on the leaf:
+    `tlgr job queue list --job dm-ack`.
+    """
+    *groups, leaf = path
+    container: Any = root
+    for name in groups:
+        container = (
+            container.get(name) if isinstance(container, dict) else container.commands.get(name)
+        )
+        if not isinstance(container, click.Group):
+            return
+    command = container.commands.get(leaf)
+    if command is None:
+        return
+    group = container
+
+    @click.pass_context
+    def run_default(ctx: click.Context) -> None:
+        if ctx.invoked_subcommand is None:
+            ctx.invoke(command)
+
+    group.invoke_without_command = True
+    group.no_args_is_help = False
+    group.callback = run_default
+    group.help = f"{group.help or ''} Without a subcommand: {leaf}.".strip()

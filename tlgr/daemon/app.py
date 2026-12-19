@@ -41,7 +41,7 @@ from tlgr.core.errors import (
     error_body_dict,
     http_status_for,
 )
-from tlgr.core.paths import TlgrPaths, write_private
+from tlgr.core.paths import TlgrPaths, protect_home, write_private
 from tlgr.daemon import dispatch as dispatch_module
 from tlgr.daemon.events import EventBus
 from tlgr.daemon.files import TransferSlots
@@ -61,6 +61,22 @@ log = logging.getLogger("tlgr.daemon")
 __all__ = ["Daemon", "build_app"]
 
 _V1_PREFIX = "/v1/"
+
+#: How long the IPC server waits for a request handler that is still running
+#: once everything else has stopped, before cancelling it. aiohttp's default is
+#: 60 seconds, applied twice (wait, then cancel and wait again), and a handler
+#: blocked on something that will never answer kept a stopped daemon alive for
+#: all of it while the restart client had long given up.
+SERVER_SHUTDOWN_GRACE_S = 2.0
+
+#: How long a job action already talking to Telegram may run on at shutdown.
+#: It is cut short after this, not lost: the scheduler puts it back in the
+#: queue and `pending.json` resumes it at the next start.
+JOB_ACTION_GRACE_S = 2.0
+
+#: How long a live stream has to write its `end` frame once the shutdown has
+#: told it to stop.
+STREAM_CLOSE_GRACE_S = 1.0
 
 
 def _stamp(value: float | None) -> str | None:
@@ -82,6 +98,9 @@ class Daemon:
     ) -> None:
         self.paths = TlgrPaths(base)
         self.base = self.paths.base
+        # Uploads and `--caption-file`-style reads refuse anything under this
+        # home, even when it is not `$TLGR_HOME` (`guard_outbound_file`).
+        protect_home(self.paths.base)
         self.config = config or load_app_config(self.paths.base)
         self.accounts = AccountManager(self.paths.base)
         self.policy = Policy.from_config(self.config.policy.allow, self.config.policy.deny)
@@ -96,12 +115,16 @@ class Daemon:
             self.paths,
             self.config,
             accounts=self.accounts,
-            on_session_ready=self._attach_handlers,
+            on_client=self._attach_handlers,
             **factory_kwargs,
         )
         self.webhook_config = load_webhook_config(self.paths.base)
-        self.webhook = WebhookPusher(self.webhook_config, self.paths.base)
+        self.webhook = WebhookPusher(self.webhook_config, self.paths.base, accounts=self.get_client)
         self._job_runner = JobRunner()
+        # One action scheduler per account, shared by every job on it: the
+        # pacer queues are per (account, action kind), not per job.
+        self._schedulers: dict[str, Any] = {}
+        self._pacing: dict[str, Any] = {}
         # Long file transfers: the ones `--background` hands over, and the
         # per-DC budgets that stop one 2 GB download from starving five
         # thumbnail fetches (§6.7).
@@ -116,9 +139,17 @@ class Daemon:
         self.ready = False
         self.shutting_down = asyncio.Event()
         self._shutdown_event = asyncio.Event()
+        #: The drain the stopping client asked for (`daemon stop --grace`), or
+        #: None for the config's `drain_seconds`.
+        self._requested_drain: float | None = None
+        #: The task of every IPC request whose handler is still running, and
+        #: the ones the shutdown cancelled because the drain ran out.
+        self._request_tasks: set[asyncio.Task[Any]] = set()
+        self._abandoned: set[asyncio.Task[Any]] = set()
         self._start_time = time.time()
         self._runner: web.AppRunner | None = None
         self._idle_task: asyncio.Task[None] | None = None
+        self._jobs_task: asyncio.Task[None] | None = None
         self._token: str | None = None
         self.idle_timeout = effective_idle_timeout(
             self.config.daemon.idle_timeout,
@@ -141,7 +172,7 @@ class Daemon:
     # -- session plumbing --------------------------------------------------
 
     async def _attach_handlers(self, session: Any) -> None:
-        """Feed a newly connected account's updates into the bus.
+        """Feed an account's updates into the bus, once its client is built.
 
         The handler body is deliberately tiny: normalise, number, fan out. Any
         real work happens on a bus worker lane, because with
@@ -220,28 +251,84 @@ class Daemon:
     def list_jobs(self) -> list[dict[str, Any]]:
         return self._job_runner.list_jobs()
 
+    @property
+    def schedulers(self) -> dict[str, Any]:
+        return dict(self._schedulers)
+
+    def action_scheduler(self, alias: str) -> Any:
+        """The account's job-action scheduler, created and started on first use."""
+        found = self._schedulers.get(alias)
+        if found is not None:
+            return found
+        from tlgr.gateway.executor import DaemonOpRunner
+        from tlgr.gateway.pending import PendingStore
+        from tlgr.gateway.scheduler import ActionScheduler
+
+        found = ActionScheduler(
+            alias,
+            DaemonOpRunner(self, alias),
+            store=PendingStore(self.paths.account_dir(alias) / "pending.json"),
+            tz=self._jobs_timezone(),
+            # The account-level `[presence]` setting already owns the status.
+            presence_enabled=self.config.presence.mode == "off",
+        )
+        found.configure(self._pacing.get(alias))
+        found.preload()
+        self.bus.add_handler(found.on_bus)
+        found.start()
+        self._schedulers[alias] = found
+        return found
+
+    def _jobs_timezone(self) -> Any:
+        """`[defaults] timezone` for quiet hours; local time when it is unset."""
+        name = (self.config.defaults.timezone or "").strip()
+        if not name:
+            return None
+        try:
+            from zoneinfo import ZoneInfo
+
+            return ZoneInfo(name)
+        except Exception:
+            log.warning("unknown timezone %r in [defaults]; quiet hours use local time", name)
+            return None
+
     async def remove_job(self, name: str) -> bool:
-        return await self._job_runner.remove_job(name)
+        removed = await self._job_runner.remove_job(name)
+        for scheduler in self._schedulers.values():
+            scheduler.forget_job(name)
+        return removed
 
     async def enable_job(self, name: str) -> bool:
         return await self._job_runner.enable_job(name)
 
     async def disable_job(self, name: str) -> bool:
+        # Disabling says "stop": what the job had queued is dropped as well.
+        for scheduler in self._schedulers.values():
+            scheduler.cancel(job=name)
         return await self._job_runner.disable_job(name)
 
     async def reload_jobs(self) -> dict[str, Any]:
-        from tlgr.gateway.config import load_gateway_configs
+        from tlgr.gateway.config import load_jobs_file
 
-        new_configs = await asyncio.to_thread(load_gateway_configs, self.base)
+        jobs_file = await asyncio.to_thread(load_jobs_file, self.base)
+        for problem in jobs_file.problems:
+            log.error("jobs.yaml: %s", problem)
+        new_configs = jobs_file.jobs
+        self._pacing = jobs_file.pacing
+        for alias, scheduler in self._schedulers.items():
+            scheduler.configure(self._pacing.get(alias))
         default_account = self.config.default_account or self.accounts.get_active() or ""
         old_names = set(self._job_runner._jobs)
         new_names = {jc.name for jc in new_configs}
-        removed = old_names - new_names
+        # A job that failed validation keeps running as it was: a typo in an
+        # edit must not take a working job down with it.
+        removed = old_names - new_names - set(jobs_file.rejected)
         added = new_names - old_names
         updated = old_names & new_names
 
         for name in removed:
-            await self._job_runner.remove_job(name)
+            await self.remove_job(name)
+        active: dict[str, set[str]] = {}
         for job_config in new_configs:
             if job_config.name not in added and job_config.name not in updated:
                 continue
@@ -255,11 +342,19 @@ class Daemon:
                 log.warning("job %r references unusable account %r", job_config.name, alias)
                 continue
             try:
-                job = self._job_runner.create_job(job_config, client, self.webhook, self.bus)
+                scheduler = self.action_scheduler(alias)
+                job = self._job_runner.create_job(
+                    job_config, client, self.webhook, self.bus, scheduler
+                )
                 if job.enabled:
                     job.start()
+                active.setdefault(alias, set()).add(job_config.name)
             except Exception:
                 log.exception("could not create job %r", job_config.name)
+        # Pending actions saved by the last run come back once their jobs
+        # exist again, with the due times they had.
+        for alias, names in active.items():
+            self._schedulers[alias].resume(names)
         self.activity.jobs_running = len(
             [j for j in self._job_runner.list_jobs() if j.get("running")]
         )
@@ -268,10 +363,26 @@ class Daemon:
             "added": sorted(added),
             "removed": sorted(removed),
             "updated": sorted(updated),
+            "problems": list(jobs_file.problems),
         }
 
-    def request_shutdown(self) -> None:
+    def request_shutdown(self, drain: float | None = None) -> None:
+        """Ask `run()` to stop, draining for *drain* seconds if given.
+
+        A client that says how long it will wait has to be given at most that
+        long: `daemon stop --grace 10` asked for ten seconds and the daemon used
+        to drain for the config's thirty, so the client gave up and reported a
+        failure while the daemon was still on its way down.
+        """
+        if drain is not None:
+            drain = max(0.0, float(drain))
+            if self._requested_drain is None or drain < self._requested_drain:
+                self._requested_drain = drain
         self._shutdown_event.set()
+
+    @property
+    def stop_requested(self) -> bool:
+        return self._shutdown_event.is_set()
 
     # -- the v2 status -----------------------------------------------------
 
@@ -292,6 +403,7 @@ class Daemon:
             },
             "accounts": self.sessions.snapshot(),
             "jobs": self._job_runner.list_jobs(),
+            "actions": {alias: s.snapshot() for alias, s in self._schedulers.items()},
             "webhook": self.webhook.snapshot(),
             "activity": {
                 **{**self.activity.snapshot(), "pending_logins": self.preauth.pending_count},
@@ -320,7 +432,7 @@ class Daemon:
     async def bind(self) -> web.AppRunner:
         """Bind the socket and start serving with `ready: false` (ROB-07)."""
         app = build_app(self)
-        runner = web.AppRunner(app, access_log=None)
+        runner = web.AppRunner(app, access_log=None, shutdown_timeout=SERVER_SHUTDOWN_GRACE_S)
         await runner.setup()
         site = web.UnixSite(runner, str(self.paths.socket))
         await site.start()
@@ -358,8 +470,28 @@ class Daemon:
             extra={"count": len(results)},
         )
         self._idle_task = asyncio.create_task(self._idle_monitor(), name="tlgr-idle")
+        self._jobs_task = asyncio.create_task(self._start_jobs(), name="tlgr-jobs")
         await self._shutdown_event.wait()
-        await self.shutdown()
+        await self.shutdown(drain=self._requested_drain)
+
+    async def _start_jobs(self) -> None:
+        """Load `jobs.yaml` and start every enabled job, once accounts are up.
+
+        Without this a restarted daemon ran no jobs until someone ran
+        `tlgr job reload`, which is how the gateway sat idle from a restart
+        on 2026-09-30 until it was noticed. It runs in the background because
+        each job may wait for its account to come online, and readiness must
+        not wait for that.
+        """
+        try:
+            result = await self.reload_jobs()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("could not start jobs from jobs.yaml")
+            return
+        if result.get("added"):
+            log.info("started %d job(s) from jobs.yaml", len(result["added"]))
 
     async def _idle_monitor(self) -> None:
         while not self._shutdown_event.is_set():
@@ -376,7 +508,16 @@ class Daemon:
                 return
 
     async def shutdown(self, *, drain: float | None = None) -> None:
-        """The ordered teardown of §6.11."""
+        """The ordered teardown of §6.11, bounded so a restart can rely on it.
+
+        Setting `shutting_down` first is what ends the live streams
+        (`events.watch`, `job test`, `daemon logs --follow`): each one is
+        racing this event and closes with its `end` frame. They are not
+        drained, because they never finish on their own; neither are job
+        actions, which are cut short after `JOB_ACTION_GRACE_S` and resume from
+        `pending.json`. The drain waits only for client requests that will
+        finish, and never past *drain*.
+        """
         if self.shutting_down.is_set():
             return
         self.shutting_down.set()
@@ -385,19 +526,41 @@ class Daemon:
             drain if drain is not None else self.config.daemon.drain_seconds
         )
 
-        if self._idle_task is not None:
-            self._idle_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await self._idle_task
+        for task in (self._idle_task, self._jobs_task):
+            if task is not None:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await task
+
+        # Job actions start nothing new from here; one already talking to
+        # Telegram is an in-flight request and the drain below waits for it.
+        for scheduler in list(self._schedulers.values()):
+            scheduler.close()
 
         # Wait for in-flight requests rather than cancelling them: a ten
         # minute scan that is killed at second 599 has cost the account the
         # requests it already made and produced nothing (COR-11).
-        while self.activity.in_flight > 0 and time.monotonic() < deadline:
+        # Only the requests that end on their own count here: an open event
+        # stream or a job action stuck on Telegram used to hold the drain to
+        # its deadline on every stop.
+        while self.activity.draining > 0 and time.monotonic() < deadline:
             await asyncio.sleep(0.05)
+        # The live streams were told to stop when `shutting_down` was set;
+        # this is only the moment they need to write their `end` frame.
+        streams_by = time.monotonic() + STREAM_CLOSE_GRACE_S
+        while self.activity.event_streams > 0 and time.monotonic() < streams_by:
+            await asyncio.sleep(0.02)
+        await self._cancel_requests()
 
         with contextlib.suppress(Exception):
             await self._job_runner.stop_all()
+        # After the jobs (nothing new is queued) and before the sessions (a
+        # running action may finish): what is still pending is written to
+        # `accounts/<alias>/pending.json` and resumes at the next start.
+        for scheduler in list(self._schedulers.values()):
+            self.bus.remove_handler(scheduler.on_bus)
+            with contextlib.suppress(Exception):
+                await scheduler.stop(timeout=JOB_ACTION_GRACE_S)
         # A half-written download keeps its `.part` file, so the next
         # `media download --resume` continues where the shutdown stopped it.
         with contextlib.suppress(Exception):
@@ -414,6 +577,43 @@ class Daemon:
             with contextlib.suppress(OSError):
                 path.unlink(missing_ok=True)
         log.info("daemon stopped")
+
+    async def _cancel_requests(self) -> None:
+        """Cancel the requests the drain gave up on, so each caller hears why.
+
+        A request waiting on something that will never answer (a flood-wait
+        sleep, an account that is not coming back) otherwise outlives the
+        drain, and the IPC server's cleanup then waits for it while every
+        account already reports stopped. Cancelled here, the caller gets a
+        RETRYABLE answer (see `activity_middleware`) instead of a reset.
+        """
+        left = [task for task in self._request_tasks if not task.done()]
+        if not left:
+            return
+        log.info(
+            "cancelling %d request(s) still running after the drain",
+            len(left),
+            extra={"count": len(left)},
+        )
+        for task in left:
+            self._abandoned.add(task)
+            task.cancel()
+        await asyncio.wait(left, timeout=SERVER_SHUTDOWN_GRACE_S)
+
+    def absorb_shutdown_cancel(self) -> bool:
+        """True when the current request was cancelled by `_cancel_requests`.
+
+        The caller then answers instead of re-raising; the cancellation is
+        cleared so the task can finish writing that answer.
+        """
+        task = asyncio.current_task()
+        if task is None or task not in self._abandoned:
+            return False
+        self._abandoned.discard(task)
+        uncancel = getattr(task, "uncancel", None)
+        if uncancel is not None:
+            uncancel()
+        return True
 
 
 # ---------------------------------------------------------------------------
@@ -569,6 +769,11 @@ async def flood_budget_middleware(request: web.Request, handler: Any) -> web.Str
         return await handler(request)
 
 
+def _stopped_mid_request() -> RetryableError:
+    """What a request cancelled by the shutdown is answered with."""
+    return RetryableError("the daemon stopped before this request finished; retry")
+
+
 @web.middleware
 async def activity_middleware(request: web.Request, handler: Any) -> web.StreamResponse:
     """Count the request, and refuse new work while shutting down (§6.11)."""
@@ -577,10 +782,24 @@ async def activity_middleware(request: web.Request, handler: Any) -> web.StreamR
         return _error_response(
             request, RetryableError("the daemon is shutting down; retry in a moment")
         )
+    task = asyncio.current_task()
     daemon.activity.begin_request()
+    if task is not None:
+        daemon._request_tasks.add(task)
     try:
         return await handler(request)
+    except asyncio.CancelledError:
+        if not daemon.absorb_shutdown_cancel():
+            raise
+        # The shutdown cancelled it after the drain ran out. Answer, rather
+        # than drop the connection: "retry once the daemon is back" is the
+        # truth, and a reset reads as a crash. (A stream answers in its own
+        # framing, in `_handle_op_stream`, before it gets here.)
+        return _error_response(request, _stopped_mid_request())
     finally:
+        if task is not None:
+            daemon._request_tasks.discard(task)
+            daemon._abandoned.discard(task)
         daemon.activity.end_request()
 
 
@@ -625,6 +844,12 @@ async def _handle_op_stream(
         return _error_response(request, exc, op=op_request.op)
     await stream.prepare(op=spec.id, account=op_request.account, request_id=op_request.request_id)
     started = time.monotonic()
+    live = "live-stream" in spec.tags
+    # A live stream is open-ended, so it is counted as a stream rather than as
+    # a request the shutdown drain should wait for.
+    if live:
+        daemon.activity.begin_stream()
+    stopped = False
     try:
         # `spec` is the same object `resolve_spec` returned above; the
         # execute() call is what runs the policy/account/timeout prologue.
@@ -635,11 +860,13 @@ async def _handle_op_stream(
             # frames would make a heartbeat indistinguishable from an event
             # for anybody reading the stream one line at a time.
             count = 0
-            async for frame in result:
+            frames = _until_shutdown(daemon, result) if live else result
+            async for frame in frames:
                 if not isinstance(frame, dict):  # pragma: no cover - impl contract
                     continue
                 await stream.write(frame)
                 count += 1
+            stopped = live and daemon.shutting_down.is_set()
         elif hasattr(result, "__aiter__"):
             # A `--all` walk paces itself against the account's own limiter,
             # inside the daemon: v1 looped in the client and hammered the
@@ -649,11 +876,57 @@ async def _handle_op_stream(
             )
         else:
             count = await _stream_result(stream, result)
+    except asyncio.CancelledError:
+        if not daemon.absorb_shutdown_cancel():
+            raise
+        # The response is already started, so the answer is the stream's own
+        # failing `end` frame rather than an error body.
+        return await stream.fail(_stopped_mid_request(), account=op_request.account)
     except Exception as exc:
         return await stream.fail(exc, account=op_request.account)
-    return await stream.end(
-        ok=True, count=count, elapsed_ms=int((time.monotonic() - started) * 1000)
-    )
+    finally:
+        if live:
+            daemon.activity.end_stream()
+    end: dict[str, Any] = {"ok": True, "count": count}
+    if stopped:
+        # Told apart from the stream ending on its own terms, so a watcher
+        # knows to reconnect (and resume with `--since`) rather than stop.
+        end["reason"] = "shutdown"
+    return await stream.end(**end, elapsed_ms=int((time.monotonic() - started) * 1000))
+
+
+async def _until_shutdown(daemon: Daemon, frames: Any) -> Any:
+    """Yield from *frames* until the daemon starts shutting down.
+
+    `events.watch` waits on its bus subscription with no deadline but its
+    `--follow-for`, and the bus closing that subscription at shutdown does not
+    wake it. Without this race an open `tlgr watch` kept the shutdown drain
+    busy to its deadline and then held the IPC server's cleanup until aiohttp
+    gave up on it, so the daemon reported every account stopped and never
+    exited. Closing the generator runs its own `finally` (the unsubscribe).
+    """
+    iterator = frames.__aiter__()
+    stopping = asyncio.ensure_future(daemon.shutting_down.wait())
+    try:
+        while True:
+            step = asyncio.ensure_future(iterator.__anext__())
+            await asyncio.wait({step, stopping}, return_when=asyncio.FIRST_COMPLETED)
+            if not step.done():
+                step.cancel()
+                with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration, Exception):
+                    await step
+                return
+            try:
+                frame = step.result()
+            except StopAsyncIteration:
+                return
+            yield frame
+    finally:
+        stopping.cancel()
+        aclose = getattr(iterator, "aclose", None)
+        if aclose is not None:
+            with contextlib.suppress(Exception):
+                await aclose()
 
 
 async def _stream_result(stream: NdjsonResponse, result: Any) -> int:
@@ -725,11 +998,8 @@ async def handle_events(request: web.Request) -> web.StreamResponse:
         protocol=PROTOCOL,
         stream=True,
     )
-    daemon.activity.begin_stream()
-    try:
-        return await _handle_op_stream(request, daemon, op_request)
-    finally:
-        daemon.activity.end_stream()
+    # Counted as a stream by `_handle_op_stream`, like any live stream.
+    return await _handle_op_stream(request, daemon, op_request)
 
 
 async def handle_status(request: web.Request) -> web.Response:
@@ -764,8 +1034,9 @@ async def handle_admin(request: web.Request) -> web.Response:
     if action == "stop":
         drain = float(body.get("drain_s", daemon.config.daemon.drain_seconds))
         # Answer first, then stop: a caller that never hears "stopping" cannot
-        # tell a graceful shutdown from a crash.
-        asyncio.get_running_loop().call_later(0.01, daemon.request_shutdown)
+        # tell a graceful shutdown from a crash. The drain is the one the caller
+        # asked for, because the caller is waiting exactly that long.
+        asyncio.get_running_loop().call_later(0.01, daemon.request_shutdown, drain)
         result = {"stopping": True, "drain_s": drain}
     elif action == "reload":
         result = await _reload(daemon, body.get("what") or ["config", "jobs", "policy"])
@@ -794,12 +1065,15 @@ async def _reload(daemon: Daemon, what: list[str]) -> dict[str, Any]:
     requires_restart: list[str] = []
     if "config" in what:
         fresh = await asyncio.to_thread(load_app_config, daemon.base)
+        # Validated before anything is swapped: a policy entry that matches no
+        # operation fails the whole reload and leaves the running config.
+        policy = Policy.from_config(fresh.policy.allow, fresh.policy.deny)
         if fresh.network != daemon.config.network:
             requires_restart.append("network")
         if fresh.identity != daemon.config.identity:
             requires_restart.append("identity")
         daemon.config = fresh
-        daemon.policy = Policy.from_config(fresh.policy.allow, fresh.policy.deny)
+        daemon.policy = policy
         daemon.idle_timeout = effective_idle_timeout(
             fresh.daemon.idle_timeout,
             webhook_enabled=daemon.webhook_config.enabled,

@@ -51,6 +51,7 @@ from tlgr.models.call import (
 from tlgr.models.page import Page
 from tlgr.models.peer import Peer, PeerRef
 from tlgr.ops import _calls, _send
+from tlgr.ops._common import ids_outside_chat, not_in_chat
 from tlgr.ops._params import arg, choice, opt
 from tlgr.ops._serialize import entity_to_peer
 from tlgr.ops._spec import OpContext, OperationSpec
@@ -848,9 +849,14 @@ async def signal(ctx: OpContext, req: SignalReq) -> Any:
     payload: bytes | None = None
     if req.file:
         import sys
-        from pathlib import Path
 
-        payload = sys.stdin.buffer.read() if req.file == "-" else Path(req.file).read_bytes()
+        from tlgr.core.paths import read_outbound_bytes
+
+        payload = (
+            sys.stdin.buffer.read()
+            if req.file == "-"
+            else read_outbound_bytes(req.file, field="file")
+        )
     elif req.data:
         payload = _calls.unb64(req.data, field="data")
 
@@ -1088,21 +1094,15 @@ class InviteReq(Request):
 
 
 def _read_bytes(path: str, *, field: str) -> bytes:
-    from pathlib import Path
+    from tlgr.core.paths import read_outbound_bytes
 
-    try:
-        return Path(path).read_bytes()
-    except OSError as exc:
-        raise UsageError(f"--{field}: {exc.strerror or exc}", field=field) from exc
+    return read_outbound_bytes(path, field=field)
 
 
 def _read_text(path: str, *, field: str) -> str:
-    from pathlib import Path
+    from tlgr.core.paths import read_outbound_text
 
-    try:
-        return Path(path).read_text(encoding="utf-8")
-    except OSError as exc:
-        raise UsageError(f"--{field}: {exc.strerror or exc}", field=field) from exc
+    return read_outbound_text(path, field=field)
 
 
 def _public_key(value: str) -> int:
@@ -1585,9 +1585,20 @@ async def log_delete(ctx: OpContext, req: LogDeleteReq) -> CallLogDeleted:
             raise UsageError(f"{token!r} is not CHAT:MSG_ID", field="id")
         grouped.setdefault(chat, []).append(int(tail))
 
-    deleted = 0
+    # Every chat is checked before anything is deleted: a row naming a
+    # message of another private chat would otherwise delete that message
+    # (`messages.deleteMessages` takes bare ids), and a refusal half way
+    # through would leave the earlier chats already changed.
+    resolved: list[tuple[Any, list[int]]] = []
     for chat, ids in grouped.items():
         peer = await _send.resolve(ctx, parse_peer_ref(chat))
+        outside = await ids_outside_chat(ctx, peer, ids)
+        if outside:
+            raise not_in_chat(chat, outside)
+        resolved.append((peer, ids))
+
+    deleted = 0
+    for peer, ids in resolved:
         await client.delete_messages(peer, ids, revoke=req.revoke)
         deleted += len(ids)
     ctx.emit("call_log_deleted", {"count": deleted})

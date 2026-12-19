@@ -28,6 +28,7 @@ from tlgr.core.errors import ConfigurationError
 from tlgr.core.paths import TlgrPaths, require_safe_permissions
 from tlgr.core.process import daemonize, setup_logging, write_pid
 from tlgr.daemon.app import Daemon
+from tlgr.daemon.policy import Policy
 from tlgr.daemon.singleton import FileLock, LockBusy
 
 log = logging.getLogger("tlgr.daemon")
@@ -44,15 +45,34 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 async def run(daemon: Daemon) -> None:
-    """Install signal handlers and run until told to stop."""
+    """Install signal handlers and run until told to stop.
+
+    The first SIGTERM/SIGINT asks for the graceful, bounded teardown. A signal
+    that arrives once a stop is already under way (a second signal, or the
+    SIGTERM `daemon stop` falls back to after its wait) means whoever is
+    waiting has run out of patience: the teardown is cancelled and the process
+    exits now. Before this the second signal set an event that was already
+    set, and the daemon went on waiting for whatever held it.
+    """
     loop = asyncio.get_running_loop()
+    main_task = asyncio.current_task()
+    forced = False
     # A task with no reference can be garbage-collected mid-flight, which is
     # COR-41: a SIGHUP reload that vanished halfway through.
     pending: set[asyncio.Task[None]] = set()
 
     def request_stop() -> None:
-        log.info("shutdown requested")
-        daemon.request_shutdown()
+        nonlocal forced
+        if not daemon.stop_requested:
+            log.info("shutdown requested")
+            daemon.request_shutdown()
+            return
+        if forced:
+            return
+        forced = True
+        log.warning("shutdown requested again; exiting without finishing the teardown")
+        if main_task is not None:
+            main_task.cancel()
 
     def request_reload() -> None:
         log.info("reload requested (SIGHUP)")
@@ -60,13 +80,29 @@ async def run(daemon: Daemon) -> None:
         pending.add(task)
         task.add_done_callback(pending.discard)
 
+    installed: list[signal.Signals] = []
     for sig in (signal.SIGTERM, signal.SIGINT):
         with contextlib.suppress(NotImplementedError):
             loop.add_signal_handler(sig, request_stop)
+            installed.append(sig)
     with contextlib.suppress(NotImplementedError, AttributeError):
         loop.add_signal_handler(signal.SIGHUP, request_reload)
+        installed.append(signal.SIGHUP)
 
-    await daemon.run()
+    try:
+        await daemon.run()
+    except asyncio.CancelledError:
+        if not forced:
+            raise
+        # 3.11+: clear the cancellation we asked for, so `asyncio.run` sees a
+        # task that finished rather than one still being cancelled.
+        uncancel = getattr(main_task, "uncancel", None)
+        if uncancel is not None:
+            uncancel()
+    finally:
+        for sig in installed:
+            with contextlib.suppress(Exception):
+                loop.remove_signal_handler(sig)
 
 
 async def _reload(daemon: Daemon) -> None:
@@ -80,6 +116,13 @@ async def _reload(daemon: Daemon) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
+
+    # A malformed operation spec must not reach a running daemon. The lint
+    # used to run as a side effect of importing `tlgr.ops`, which every CLI
+    # invocation paid for; the daemon starts once, so it pays here instead.
+    from tlgr.registry import lint_or_raise
+
+    lint_or_raise()
 
     # SEC-01: before anything creates a file. A daemon started from a shell
     # with a permissive umask would otherwise write a world-readable session,
@@ -103,6 +146,10 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         config = load_app_config(paths.base)
+        # Checked here, before the fork, so the message reaches the terminal
+        # that ran `daemon start`: a `[policy]` entry that matches no
+        # operation would otherwise be a deny list that denies nothing.
+        Policy.from_config(config.policy.allow, config.policy.deny)
     except ConfigurationError as exc:
         print(f"tlgr daemon: {exc}", file=sys.stderr)
         return 10

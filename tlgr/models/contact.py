@@ -28,12 +28,15 @@ from tlgr.models.message import Message
 from tlgr.models.peer import Peer, Photo
 
 __all__ = [
+    "AliasedPeer",
     "BlockResult",
     "BlockedPeer",
     "BlockedSet",
     "CloseFriends",
     "Contact",
     "ContactAdded",
+    "ContactAlias",
+    "ContactAliasRemoved",
     "ContactImport",
     "ContactModel",
     "ContactNote",
@@ -50,6 +53,7 @@ __all__ = [
     "PhoneShared",
     "PhotoResult",
     "ProfilePhoto",
+    "RejectedPhone",
     "SavedPhoneContact",
     "SignUp",
     "SuggestedBirthday",
@@ -169,6 +173,41 @@ class ContactNote(ContactModel):
     cleared: bool = False
 
 
+class ContactAlias(ContactModel):
+    """A saved contact alias: the wording, its lookup key and the peer it names.
+
+    `replaced` is the peer the alias pointed at before `--replace`, so a
+    repoint is visible in the reply rather than silent.
+    """
+
+    alias: str = ""
+    key: str = ""
+    peer_id: int = 0
+    kind: str = ""
+    name: str | None = None
+    username: str | None = None
+    replaced: dict[str, Any] | None = None
+    already: bool = False
+
+
+class ContactAliasRemoved(ContactModel):
+    alias: str = ""
+    key: str = ""
+    removed: bool = False
+    peer_id: int | None = None
+    name: str | None = None
+
+
+class AliasedPeer(ContactModel):
+    """One person (or chat) and every alias saved for it on this account."""
+
+    peer_id: int = 0
+    kind: str = ""
+    name: str | None = None
+    username: str | None = None
+    aliases: list[str] = []
+
+
 class ImportedPhone(ContactModel):
     """One line of a phonebook import, and what the server made of it."""
 
@@ -178,6 +217,20 @@ class ImportedPhone(ContactModel):
     user_id: int | None = None
     importers: int | None = None
     retry: bool = False
+
+
+class RejectedPhone(ContactModel):
+    """A phonebook row that was not imported because its number is not E.164.
+
+    A number without a `+` and a country code is refused rather than guessed
+    at: prefixing `+` to local digits picks a country by accident and imports
+    a stranger. The row is reported so it can be fixed and imported again.
+    """
+
+    line: int = 0
+    value: str = ""
+    name: str = ""
+    reason: str = ""
 
 
 class ContactImport(ContactModel):
@@ -194,6 +247,7 @@ class ContactImport(ContactModel):
     batches: int = 0
     flood_waits: int = 0
     dry_run: bool = False
+    rejected: list[RejectedPhone] = []
 
 
 class ContactSync(ContactModel):
@@ -204,6 +258,7 @@ class ContactSync(ContactModel):
     applied: bool = False
     imported: int = 0
     deleted: int = 0
+    rejected: list[RejectedPhone] = []
 
 
 class SavedPhoneContact(ContactModel):

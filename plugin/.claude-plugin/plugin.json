@@ -1,0 +1,24 @@
+{
+  "name": "tlgr",
+  "displayName": "tlgr",
+  "version": "1.0.0",
+  "icon": "./.claude-plugin/icon.png",
+  "description": "Read and act on a personal Telegram account from Claude Code through the tlgr CLI: catch up on unread chats, search history, send and edit messages, manage chats, contacts and media, and react to Telegram events pushed to a webhook.",
+  "author": {
+    "name": "tlgrcli",
+    "url": "https://github.com/tlgrcli"
+  },
+  "homepage": "https://github.com/tlgrcli/tlgr",
+  "repository": "https://github.com/tlgrcli/tlgr",
+  "documentationUrl": "https://github.com/tlgrcli/tlgr/blob/main/AGENT.md",
+  "supportUrl": "https://github.com/tlgrcli/tlgr/issues",
+  "privacyPolicyUrl": "https://github.com/tlgrcli/tlgr/blob/main/PRIVACY.md",
+  "license": "MIT",
+  "keywords": [
+    "telegram",
+    "mtproto",
+    "messaging",
+    "cli",
+    "automation"
+  ]
+}

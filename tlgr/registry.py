@@ -2,8 +2,11 @@
 
 Every generated artefact (the Click tree, the daemon dispatch table, the JSON
 Schema, the reference docs, the contract tests) reads this module. The lints
-run at import, so a malformed spec cannot ship: an import-time failure is
-noisy in a way a stale doc or a missing example is not.
+are a gate rather than an import side effect: they evaluate every request and
+response annotation, which is most of what `tlgr --version` used to spend
+before doing anything. A malformed spec still cannot ship, because the
+contract tests, `tools/gen_docs.py` and the daemon's start all fail loudly on
+one (see `lint_or_raise`).
 """
 
 from __future__ import annotations
@@ -209,6 +212,10 @@ VERBS: frozenset[str] = frozenset(
         # §12.4 promises stays invocable.
         "switch",
         "completion",
+        # `job queue cancel` drops actions a job scheduled and has not run;
+        # it is not `delete` (nothing on Telegram is deleted) and not `stop`
+        # (nothing is running).
+        "cancel",
         # PR-12. `profile update` is a path v1 documented, and §12.4 makes a
         # documented path permanent; `profile set` is its STYLE-shaped alias,
         # so both spellings reach the one operation.
@@ -236,6 +243,22 @@ _MUTATING_CALLS = frozenset(
         "pin_message",
         "unpin_message",
         "log_out",
+    }
+)
+
+
+#: Lint L17: source that mints or reveals a credential. An op whose
+#: implementation contains one of these must carry the `bearer-credential`
+#: tag, which takes it out of the `*:read` policy class (`tlgr.policy`).
+_CREDENTIAL_MARKERS = frozenset(
+    {
+        "StringSession.save(",  # the session itself
+        "ExportBotTokenRequest",  # a bot's API token
+        "ExportContactTokenRequest",  # a t.me/contact/<token> link
+        "GetTmpPasswordRequest",  # a temporary payment password
+        "autologin_token",  # a signed-in telegram.org URL
+        "SERVICE_CHAT",  # login codes from the 777000 chat
+        "show_secret",  # the webhook signing key
     }
 )
 
@@ -417,6 +440,17 @@ def _lint_spec(spec: OperationSpec, problems: list[str]) -> None:
             if f".{call}(" in source:
                 bad(f"declares mutating=False but calls {call}()")
 
+    # L17: an op that mints or reveals a credential says so, so that
+    # `allow = ["*:read"]` cannot hand an agent the session.
+    if "bearer-credential" not in spec.tags:
+        try:
+            source = inspect.getsource(spec.impl)
+        except (OSError, TypeError):
+            source = ""
+        for marker in sorted(_CREDENTIAL_MARKERS):
+            if marker in source:
+                bad(f"handles a credential ({marker}) but is not tagged bearer-credential")
+
     # L8 — destructive implies mutating.
     if spec.destructive and not spec.mutating:
         bad("destructive ops must also be mutating")
@@ -495,25 +529,29 @@ def lint() -> list[str]:
 def policy_allows(allowlist: str, op_id: str) -> bool:
     """Is *op_id* permitted by an `--enable-commands` / `[policy] allow` list?
 
-    Entries are canonicalised before comparison, so an allowlist written
-    against ids cannot be side-stepped by invoking an alias, and a bare group
-    name (`message`) allows every operation in it. This is SEC-04's fix, and
-    it lives in the registry because the CLI and the daemon must reach the
-    same verdict from the same data.
+    A thin wrapper over `tlgr.policy.Policy`, the matcher the daemon enforces
+    `[policy]` with: entries are canonicalised before comparison, so an
+    allowlist written against ids cannot be side-stepped by invoking an alias,
+    a bare group name (`message`) or `message.*` allows every operation in it,
+    and a class entry (`*:read`) is matched against the op's behaviour class.
+    The CLI and the daemon must reach the same verdict from the same data,
+    which is why there is one implementation (SEC-04).
     """
-    entries = {e.strip().lower() for e in allowlist.replace(" ", ",").split(",") if e.strip()}
-    if not entries or "*" in entries or "all" in entries:
-        return True
-    canonical_id = ALIASES.get(op_id, op_id).lower()
-    for entry in entries:
-        resolved = ALIASES.get(entry.replace(" ", "."), entry)
-        if resolved == canonical_id or canonical_id.startswith(f"{resolved}."):
-            return True
-    return False
+    from tlgr.policy import Policy
+
+    key = op_id.strip().lower().replace(" ", ".")
+    spec = REGISTRY.get(ALIASES.get(key, key))
+    return Policy.parse(allowlist).check(op_id, spec).allowed
 
 
 def lint_or_raise() -> None:
-    """Called at the end of `ops/__init__.py`; a broken spec fails the import."""
+    """Fail loudly on a broken spec.
+
+    Called by the daemon before it starts and by `tools/gen_docs.py`, and
+    asserted by `tests/test_registry_contract.py`. Not called on import: the
+    CLI imports the registry on every invocation, and the lint is the most
+    expensive thing that import used to do.
+    """
     problems = lint()
     if problems:
         raise RuntimeError("operation registry lint failed:\n  " + "\n  ".join(problems))

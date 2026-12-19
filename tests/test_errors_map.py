@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
 import msgspec
 import pytest
@@ -11,6 +12,7 @@ from tlgr.core.errors import (
     ERROR_MAP,
     EXIT_AUTH,
     EXIT_CODE_MAP,
+    EXIT_CONFIG,
     EXIT_GENERIC,
     EXIT_NOT_FOUND,
     EXIT_PERMISSION,
@@ -23,8 +25,10 @@ from tlgr.core.errors import (
     AccountRequiredError,
     ErrorRule,
     IndeterminateError,
+    PeerNeedsUserError,
     RateLimitError,
     TlgrError,
+    UsageError,
     classify,
     error_body_dict,
     error_envelope,
@@ -34,6 +38,7 @@ from tlgr.core.errors import (
     rule_for,
     strip_numeric_suffix,
 )
+from tlgr.transport.client import error_from_body
 
 
 class _Inner(msgspec.Struct):
@@ -147,6 +152,13 @@ class TestParameters:
         exc = type("RPCError", (Exception,), {})("FROZEN_METHOD_INVALID")
         assert classify(exc).code == "ACCOUNT_FROZEN"
 
+    @pytest.mark.parametrize("rpc", ["API_ID_INVALID", "API_ID_PUBLISHED_FLOOD"])
+    def test_a_bad_app_is_a_config_error_that_names_the_fix(self, rpc):
+        """The account is fine; the api_id is what needs changing, and exit 1 said nothing."""
+        body = classify(type("RPCError", (Exception,), {})(f"RPCError 400: {rpc}"))
+        assert (body.code, body.exit_code) == ("CONFIG_ERROR", EXIT_CONFIG)
+        assert "tlgr auth api" in (body.hint or "")
+
     def test_msgspec_validation_error_is_usage_with_a_field(self):
         with pytest.raises(msgspec.ValidationError) as excinfo:
             msgspec.json.decode(b'{"chat":{"kind":1}}', type=_Outer)
@@ -215,3 +227,22 @@ class TestRendering:
             "code": "TLGR_ERROR",
             "exit_code": EXIT_GENERIC,
         }
+
+
+class TestErrorDetails:
+    def test_details_appear_only_when_set(self):
+        assert "details" not in error_body_dict(classify(UsageError("bad")))
+        body = error_body_dict(classify(PeerNeedsUserError("x", details={"reason": "unknown"})))
+        assert body["details"] == {"reason": "unknown"}
+        assert body["code"] == "PEER_NEEDS_USER"
+        assert body["error"] == "x"  # the v1 key is still there
+
+    def test_details_survive_the_socket(self):
+        body = error_body_dict(
+            classify(PeerNeedsUserError("x", details={"candidates": [1]}, hint="ask"))
+        )
+        rebuilt = error_from_body(json.loads(json.dumps(body)), status_code=400)
+        assert isinstance(rebuilt, PeerNeedsUserError)
+        assert rebuilt.details == {"candidates": [1]}
+        assert rebuilt.exit_code == EXIT_USAGE
+        assert rebuilt.hint == "ask"

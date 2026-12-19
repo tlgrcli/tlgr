@@ -103,12 +103,15 @@ class DaemonContext:
         The file pipeline lives in `daemon/files.py` and `ops/` may not import
         `daemon/` (§2.2), so the daemon hands it over the same way it hands
         over the resolver and the limiter: as a service on the context.
-        """
-        from pathlib import Path
 
+        Every upload passes through here, so this is where a file under the
+        tlgr home (a session, `ipc.token`) is refused (`guard_outbound_file`).
+        """
+        from tlgr.core.paths import guard_outbound_file
         from tlgr.daemon.files import UploadPlan, upload
 
-        return await upload(self.client, UploadPlan(source=Path(path), **kwargs))
+        source = guard_outbound_file(path)
+        return await upload(self.client, UploadPlan(source=source, **kwargs))
 
     async def download_file(
         self,
@@ -454,3 +457,18 @@ def in_flight(daemon: Daemon) -> Any:
         yield
     finally:
         daemon.activity.end_request()
+
+
+@contextlib.contextmanager
+def job_action(daemon: Daemon) -> Any:
+    """Count a job action: busy for the idle monitor, but not drained at shutdown.
+
+    The shutdown gives a running action a short grace and then cancels it; the
+    scheduler requeues it and `pending.json` resumes it at the next start, so
+    holding the whole drain for one stuck on Telegram buys nothing.
+    """
+    daemon.activity.begin_job_action()
+    try:
+        yield
+    finally:
+        daemon.activity.end_job_action()

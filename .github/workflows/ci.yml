@@ -26,6 +26,17 @@ jobs:
   # scarcest runner there is — the duplicate is what puts a queue in front of
   # the run that actually gates the merge. So: push builds a branch only
   # while nothing else is building it.
+  #
+  # The usual sequence is `git push` and then `gh pr create` a few seconds
+  # later, so a push that looks for its pull request straight away finds
+  # none and builds the full matrix beside the pull_request run (PR #25: the
+  # push at 09:49:00, its pull request's run at 09:49:18). Waiting a minute
+  # before looking closes that race for the price of one idle ubuntu minute.
+  #
+  # Sharing one concurrency group between the two events would not do it:
+  # every later push to an open pull request fires both events, and if the
+  # push run lands second it cancels the pull_request run and then skips
+  # itself, leaving the commit untested.
   guard:
     name: should this push build
     runs-on: ubuntu-latest
@@ -40,12 +51,15 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"   # the pull_request run itself
           elif [ "${{ github.ref }}" = "refs/heads/main" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"   # main is never skipped
-          elif [ "$(gh pr list --repo "$GITHUB_REPOSITORY" \
-                     --head "$GITHUB_REF_NAME" --state open \
-                     --json number --jq 'length')" != "0" ]; then
-            echo "run=false" >> "$GITHUB_OUTPUT"  # its pull request covers it
           else
-            echo "run=true" >> "$GITHUB_OUTPUT"   # no pull request yet
+            sleep 60                              # let a `gh pr create` land
+            if [ "$(gh pr list --repo "$GITHUB_REPOSITORY" \
+                       --head "$GITHUB_REF_NAME" --state open \
+                       --json number --jq 'length')" != "0" ]; then
+              echo "run=false" >> "$GITHUB_OUTPUT"  # its pull request covers it
+            else
+              echo "run=true" >> "$GITHUB_OUTPUT"   # no pull request yet
+            fi
           fi
 
   test:
@@ -53,6 +67,9 @@ jobs:
     if: needs.guard.outputs.run == 'true'
     name: ${{ matrix.os }} · py${{ matrix.python }}
     runs-on: ${{ matrix.os }}
+    # A green run takes a few minutes. Without a limit, a stuck one holds its
+    # runner for GitHub's six-hour default before anybody hears about it.
+    timeout-minutes: 15
     # 3.14 is allowed to fail: it is a forward-looking signal, not a gate.
     continue-on-error: ${{ matrix.python == '3.14' }}
     strategy:
@@ -61,10 +78,10 @@ jobs:
         os: [ubuntu-latest, macos-latest]
         python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           enable-cache: true
 
@@ -85,5 +102,13 @@ jobs:
       - name: mypy (strict set)
         run: make typecheck PY="uv run python"
 
+      # The address-space cap is the backstop for a single test that
+      # allocates without bound, which the per-test budget in
+      # tests/conftest.py only sees once that test ends. With it, such a test
+      # gets a MemoryError; without it, it takes the runner down, and the log
+      # goes with the runner. The suite peaks near 2.5 GB of address space.
+      # macOS does not enforce RLIMIT_AS, hence Linux only.
       - name: pytest
-        run: make test PY="uv run python"
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then ulimit -v $((8 * 1024 * 1024)); fi
+          make test PY="uv run python"

@@ -9,6 +9,119 @@ codes documented in `AGENT.md` are the public API.
 
 ### Added
 
+- **Save your app credentials once: `tlgr auth api set`.** Every login needs
+  an `api_id`/`api_hash` from my.telegram.org, and tlgr used to ask for them
+  again for every account you added. Now you register one app, save it, and
+  every later `auth send-code`, `auth qr`, `account add` and `account import`
+  uses it without `--api-id`:
+
+  ```bash
+  tlgr auth api set          # at a terminal: walks you through my.telegram.org, hides the hash
+  tlgr auth api set 1234567 --api-hash-env TLGR_API_HASH   # scripted
+  tlgr auth api get          # what is saved, hash masked; register_url when nothing is
+  tlgr auth api unset        # forget it
+  ```
+
+  The pair lives in `~/.tlgr/api.json` at 0600. Flags on a login still win.
+  Each login keeps copying the pair into the account's own `config.json`, so
+  changing the default later never moves an existing account to another app.
+  An account with no credentials of its own now falls back to the default
+  instead of refusing to start.
+
+- **tlgr refuses the api_ids of Telegram's own apps.** Telegram Desktop,
+  Android, iOS, macOS, Web and Telegram X credentials are published in build
+  files and get copied into third-party tools. Logging in with them breaks
+  Telegram's API terms and gets accounts banned, so `auth api set` and every
+  login now stop with exit 2 and say where to register instead. A hash that
+  is not 32 hex characters is refused the same way, before it can surface as
+  a confusing `API_ID_INVALID`.
+
+- **`[daemon] catch_up_interval`: a periodic catch-up.** Off by default
+  (`0`). When set, each online account asks for missed updates (one
+  `getDifference`) every that many seconds, which bounds how late an update
+  missed on a flaky network can reach `watch`, webhooks and jobs. Values
+  below 30 are raised to 30.
+
+- **People by name: `contact alias set|list|remove`.** Save what the user
+  calls someone (`tlgr contact alias set "Sara" @sara_a`), then use
+  `name:Sara`, or a non-ASCII or multi-word name as is, anywhere a chat or
+  user is accepted, gateway job filters included. Only the exact saved
+  wording resolves (case, Unicode width, ZWNJ, Arabic/Persian ye and kaf,
+  diacritics and spacing are normalized); anything else exits 2 with the new
+  code `PEER_NEEDS_USER`, sends nothing, and lists lookalike aliases and
+  contacts in `error.details.candidates` so the agent can ask the user, save
+  the answer and retry once. Aliases are per account and owner-only;
+  repointing needs `--replace`. A bare ASCII word that is a valid username
+  still means that username; if it is also a saved alias it is refused as
+  ambiguous rather than guessed. See `AGENT.md`, "People by name".
+- **`error.details`:** an optional structured object on errors a caller acts
+  on. Absent unless set, so the existing error shape is unchanged.
+
+- **`tlgr batch`: many operations from one process.** Reads JSONL
+  (`{"op": "message.send", "params": {...}, "account": "...", "id": ...}`)
+  from stdin or a file, runs the lines in order over the existing transport,
+  and streams one result per line: the `--json` envelope plus `line`, the
+  echoed `id` and the `exit_code` the single command would have had. It
+  removes the per-call Python start-up that bounded bulk scripts. Failures
+  continue by default (`--stop-on-error` to stop); a spam flag or an
+  unreachable daemon always stops the batch. Every guard of the single
+  command applies per line (`--enable-commands`, daemon policy, `--dry-run`,
+  `--yes` for destructive operations, `require_account`, the production-home
+  guard). See `AGENT.md`, "Batch".
+- **`tlgr.Client`, a Python library for bulk jobs.** `from tlgr import
+  Client`, then `Client("work").op("message.send", {...})` as many times as
+  you like: Python and the CLI are loaded once instead of once per
+  operation, so a loop costs the daemon round trip and nothing else. It
+  returns the `--json` envelope, raises the CLI's typed errors
+  (`RateLimitError.wait_seconds`, `SpamFlagError`, ...), streams NDJSON, and
+  keeps the CLI's guards (production home, `TLGR_ENABLE_COMMANDS`, and no
+  account fallback at all). Importing it does not import the CLI, the
+  registry or Telethon. See "Python Library" in `AGENT.md`.
+- **`DaemonClient.op()` folds an NDJSON answer into one envelope** instead of
+  failing with "a body that is not JSON", so calling a streaming operation
+  without asking for a stream returns its result. Frames in an operation's
+  own vocabulary (`daemon.logs`, `events.watch`) are kept as the result
+  rather than folded to an empty list.
+- **Job actions `react`, `read` and `view`.** `react` puts an emoji (one,
+  a random pick from a list, or a weighted pick) on the message, replacing
+  the account's previous reaction; it reads the chat up to that message
+  first, so nobody sees a reaction on a message still shown unread, and an
+  album gets one reaction. `read` marks the chat read up to the triggering
+  message with the right RPC for the peer (forum topics included), coalesces
+  per chat and waits a reading time on top of its delay; `mentions` and
+  `reactions` clear those badges. `view` counts a channel view, or marks a
+  voice or round note listened in a DM or group, and never consumes
+  view-once media unless told to.
+- **Job action `comment`.** Comments under the channel post that triggered
+  the job, by replying to the post's copy in the linked discussion group,
+  after typing in that thread. Same keys as `reply`; one comment per album;
+  1 per 15 s and at most 60 an hour by default. `reply` could not do this: in
+  a channel it is refused for a subscriber and publishes a post for an admin.
+- **`message thread get <channel> <msg_id>`** names the discussion group and
+  the thread root of a post, also when it has no comments yet.
+- **Knobs on every action, or on the job as a default:** `delay` (a random
+  delay from when the event arrived, which never blocks the bus), `percent`,
+  `presence` (`leave`, `blip`, `session`, with optional `quiet_hours`),
+  `on_takeover` (what to drop when you act in the chat yourself from another
+  device) and `dry_run`.
+- **`reply` shows "typing..." first** (about 40 characters a second, 2-15 s),
+  on by default, `typing: false` to turn it off. Long form
+  `reply: {text, typing, delay, filters, processors}`.
+- **Pacing per account and action kind**, configurable in a top-level
+  `pacing:` block of `jobs.yaml`, with cautious defaults (a reaction every
+  4 s and at most 300 an hour; reads and views every 2 s; forwards and
+  replies every 1.5 s). FLOOD_WAIT reschedules and slows the queue,
+  transient errors retry with backoff, permanent ones are counted.
+- **Pending actions survive restarts and crashes** in
+  `accounts/<alias>/pending.json` and resume at their original due time.
+  React, view and reply expire 24 h after the event (configurable); read and
+  forward never do. A message replayed after a crash is not acted on twice.
+- **Filters `sender_is_contact` and `chat_is_new`.**
+- **`tlgr job queue`** lists pending actions with their due time, and
+  `tlgr job queue cancel` drops them by id, `--chat`, `--job` or `--all`.
+  `job list`, `job get` and `daemon status` report per-action counters:
+  done, skipped, superseded, expired, pending and errors.
+
 - **`chat poster list` can walk deeper than one call.** A single call stops
   at `--max-messages 20000` and at the operation deadline, so a longer
   history could not be harvested at all: a bigger number was refused and
@@ -28,6 +141,191 @@ codes documented in `AGENT.md` are the public API.
   size, because it is part of a long walk. Before, only calls above 3000
   messages were paced, so a chain of small calls would have read history
   unthrottled.
+
+### Changed
+
+- **A `[policy]` typo stops the daemon instead of failing open.** Every
+  `allow` / `deny` entry is checked against the operation registry (ids,
+  aliases, groups, `x.*` globs and `*:<class>`), and an unknown key in
+  `[policy]` is an error. Either one stops the daemon from starting, fails
+  `tlgr daemon reload` (the running policy stays), and is reported by
+  `tlgr config validate`, with a suggestion: `deny = ["mesage.delete"]` used
+  to deny nothing. Other sections stay lenient about unknown keys.
+- **`*:read` no longer includes credentials.** Operations that print or mint
+  something granting access (`account export`, `auth code list`,
+  `auth autologin-url get`, `user link`, `bot token export`,
+  `account password temp`, `webhook get`) are tagged `bearer-credential` and
+  form the new `*:credential` class. Allow them by name, group,
+  `*:credential` or `*`. A registry lint keeps new ones tagged.
+- **`--enable-commands` understands class entries.** The CLI check now uses
+  the daemon's matcher, so `--enable-commands '*:read'` allows reads instead
+  of blocking everything.
+- **Files under the tlgr home are never uploaded or sent as text.** Uploads
+  and every flag that reads a file as message content (`--caption-file`,
+  `--vcard`, `--areas`, call and bot payload files, ...) refuse a path inside
+  the tlgr home, symlinks resolved, with exit 6; `downloads/` is exempt.
+- **Human and `--plain` output strip terminal escape sequences** (C0/C1
+  controls, ESC and OSC sequences with their payloads, bidi overrides) from
+  text other people wrote. `--json` is unchanged.
+- **Every job action now runs through the op layer and is paced.** `forward`
+  and `reply` used to call Telethon directly from the bus handler; they now
+  run as `message.forward`, `message.send` and `media.upload` operations, so
+  a job obeys the policy allow/deny list, the rate limiter and the flood
+  budget like the CLI does. Their meaning is unchanged: a native forward
+  (with `drop_author`), or with processors a re-send of the processed text
+  or media caption; a reply to the matched message with processors applied.
+  Forwards on one account are now spaced at least 1.5 s apart, a
+  link-preview post is re-sent as text instead of failing, and an album gets
+  one reply instead of one per photo.
+- **`jobs.yaml` is validated strictly.** An unknown key, a bad duration, a
+  percent outside 0-100 or an unknown presence mode is reported with the
+  job's name and the action's position, by `job add`, `job reload
+  --validate-only` and `config validate`. A broken job is skipped at load
+  while the others run, and a job whose edit broke it keeps running on
+  `job reload`.
+- **`job get` runs in the daemon** so it can report live counters, and
+  `job disable` also drops what the job had queued.
+
+### Fixed
+
+- **`API_ID_INVALID` and `API_ID_PUBLISHED_FLOOD` name the fix.** Both used
+  to exit 1 with no hint. They are now `CONFIG_ERROR` (exit 10) and point at
+  `tlgr auth api get` / `tlgr auth api set`.
+
+- **Secret flag errors spell the flag the way you typed it.** A missing
+  variable said `--api_hash-env names X`; it now says `--api-hash-env`.
+
+- **Updates missed during a connection drop arrive right after the
+  reconnect.** The catch-up hook wrapped `client._handle_auto_reconnect`, but
+  Telethon's sender keeps the method it was given at construction, so the
+  hook never ran and missed messages waited up to 15 minutes for Telethon's
+  no-updates timer. It now wraps the callback the sender calls. The client
+  was also built with `connection_retries=None`, which Telethon reads as
+  retry forever once a second: the supervisor's backoff never ran, a drop
+  never showed as `degraded`, and a daemon started without network stayed
+  in `starting`. Telethon now retries once and then hands the outage to the
+  supervisor, which tears down the dead connection before reconnecting and
+  catches up. Stopping an account that never connected no longer overwrites
+  the session's saved update state with zeros (which made the next start
+  skip everything missed while down). The full dialog sweep now runs in the
+  background once the account is online, instead of holding a large account
+  in `starting` for minutes after every restart.
+
+- **`media storage clear --chat` stays inside the downloads directory.**
+  `--chat /` or `--chat ../..` was joined onto the root and walked, deleting
+  files anywhere the user could write. It now takes one directory name and
+  refuses anything that leads out of the root, symlinks included. It also
+  refuses to run at all when the downloads directory or the tlgr home
+  resolves to `/`, your home directory or one of its parents, or when the
+  downloads directory is not inside the tlgr home; resolves every file right
+  before deleting it and skips any whose real path is outside the root
+  (`skipped_outside`); and reports files it could not delete
+  (`failed_files`, `failures`) instead of silently ignoring them.
+- **An upload failure reports its real error.** The "sending a file..."
+  broadcast swallowed errors from the upload it wrapped and failed with a
+  GENERIC "generator didn't stop after athrow()" (exit 1) instead.
+
+- **Comments on an album go to the right message.** `message send
+  --comment-to`, `message thread list` and `message thread disable` took the
+  album's last copy in the discussion group for the thread root; it is the
+  first. A post without comments now says so instead of "the message ID used
+  in the peer was invalid", and `thread list` on a message that is not a
+  channel post reads its replies instead of failing.
+- **Slow mode in one chat no longer stalls a job's other chats.** It held the
+  account's whole queue for that action and doubled its spacing; now only the
+  message concerned waits.
+
+- **The scheduled drawer is read whole, and `get --scheduled` finds its
+  messages** (#71). `message list --scheduled` stopped at the first message
+  whose id broke date order, so a drawer filled out of date order came back
+  cut short (23 of 38, or 1 with `--reverse`), `-n` had no effect and the
+  cursor returned the same page forever. `message get --scheduled` looked the
+  id up in the ordinary history and always answered `NOT_FOUND`. Telethon's
+  `iter_messages(scheduled=True)` applies history's id-order stop rule to a
+  reply the server sorts by send time, and its ids path ignores `scheduled`.
+  Both now use `messages.getScheduledHistory` / `getScheduledMessages`
+  directly: the list is the whole drawer (at most 100) in one page, newest
+  send time first (`--reverse` for oldest), with `--since`, `--until`,
+  `--after-id` and `--before-id` applied locally. `message search
+  --scheduled` filters the same drawer.
+
+- **`tlgr daemon restart` completes, and the stopped daemon exits.** With a
+  `tlgr watch` (or any `events.watch` stream) attached, a stop drained for
+  the config's `drain_seconds` (30s) instead of the `--grace` the client
+  asked for (10s), so the restart reported "did not stop within 10s"; then
+  the IPC server waited aiohttp's 60s, twice, for the stream handler, which
+  never noticed the bus had closed its subscription, and the process stayed
+  up with every account stopped. Now live streams end with an `end` frame
+  (`reason: shutdown`, as ARCHITECTURE §6.11 always said) as soon as the
+  stop begins, the drain waits only for requests that finish on their own
+  and never past the requested `drain_s`, a job action stuck on Telegram
+  gets 2s and goes back to `pending.json`, a request the drain gives up on
+  is answered `RETRYABLE` rather than dropped, and the server cleanup waits
+  2s at most. A signal that arrives while a stop is under way exits at once.
+  `daemon stop` waits the grace plus 15s for the teardown before falling
+  back to SIGTERM.
+- **`require_account` refuses a command without an explicit account.** It
+  used to fall back to `[accounts] default` and then the active alias, and
+  refused only when nothing resolved at all, so the rail passed on exactly
+  the state it is meant to distrust. With it on, only `-a` (or its
+  positional form) and `TLGR_ACCOUNT` count, and a command without one is
+  refused locally with `ACCOUNT_REQUIRED`, exit 2, before anything reaches
+  the daemon.
+- **The default-account fallback reaches the daemon.** `run_op` resolved
+  `[accounts] default` or the active alias and then sent `account: ""`, so
+  every command relying on that fallback was refused by the daemon with
+  `ACCOUNT_REQUIRED`. The resolved alias is now the one the request carries.
+- **Webhook filters work.** Both halves of `[webhook.filters]` were dead.
+  `chats` was checked against a list nothing ever filled, so setting it
+  dropped every event that had a chat; `@name` entries are now resolved
+  through the event's account and retried once a minute if that fails.
+  The other keys (`chat_type`, `contains`, ...) were evaluated against the
+  raw TL update, which the filters cannot read, so they raised or never
+  matched. They now see the same Telethon event a gateway job does. Event
+  types Telethon has no event for are not delivered while such a filter is
+  set, and the daemon says so once per type.
+
+- **Gateway jobs work again, and incoming updates reach the daemon at all.**
+  Four faults stacked up, and each one alone was enough to stop every job:
+
+  - The daemon attached its update handler before the account's client
+    existed, so no incoming update reached the event bus. Jobs, webhooks and
+    `watch` saw the daemon's own sends and nothing else. Every job stopped
+    with `matched=0 skipped=0`.
+  - The bus hands a job the raw TL update, but filters and actions read a
+    Telethon event (`chat_id`, `is_private`, `reply()`). The job now builds
+    that event the way a Telethon handler would, including
+    `NewMessage(incoming=True)`, so an auto-reply never answers the
+    account's own messages.
+  - `filter_chat_id` skipped `@name` refs, expecting the gateway to resolve
+    them, and nothing did, so `chat_id: "@channel"` never matched. Jobs now
+    resolve them at start, and retry once a minute if the account was
+    offline.
+  - A restarted daemon started no jobs until `tlgr job reload`. It now
+    starts them at boot.
+
+- **Accounts no longer go "degraded" on every start** with `AttributeError:
+  'MessageBox' object attribute 'apply_difference' is read-only`. Telethon's
+  `MessageBox` declares `__slots__`, so the too-long hook now installs on a
+  per-client subclass, and the account no longer burns a reconnect or runs
+  without the hook.
+
+- **`job list` reports `enabled` and `running` even when they are at their
+  defaults.** Before, an enabled job that was not running showed `-` in both
+  columns, the same as a disabled one.
+
+- **`chat list` no longer loses a block of dialogs at a page boundary.** The
+  dialog walk paired each row with its top message by message id alone, but
+  only private chats share one id space: every channel and supergroup numbers
+  its own messages, so two dialogs in one reply could have the same top
+  message id and one overwrote the other. The row then previewed the wrong
+  message and, on the last row of a page, the wrong message supplied the
+  cursor's date, so the next page started from a different point in time and
+  a contiguous run of dialogs was never returned, with `has_more: false`.
+  Whether a reply collided depended on which chats had just been active, so
+  the walk came back short on some calls and complete on the next. Messages
+  are now matched by (channel, id), as Telethon does, and the cursor is built
+  from one row's own date, id and peer.
 
 ## [2.0.1] — 2026-09-10
 

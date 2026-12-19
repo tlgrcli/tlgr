@@ -521,6 +521,8 @@ class World:
     read_inbox: dict[int, int] = field(default_factory=dict)
     read_outbox: dict[int, int] = field(default_factory=dict)
     pinned: dict[int, set[int]] = field(default_factory=dict)
+    #: (marked channel id, post id) → (marked group id, ids of its copies there).
+    discussions: dict[tuple[int, int], tuple[int, list[int]]] = field(default_factory=dict)
     #: The update state a session would hold: `{entity_id: (pts, qts, seq)}`,
     #: with entity 0 as the common box. `sync status` and `sync reset` read
     #: and write it exactly where Telethon's SQLiteSession keeps it.
@@ -4413,6 +4415,23 @@ class FakeTelegramClient:
         chat_id = self._chat_id(request.peer)
         self.world.topics.get(chat_id, {}).pop(int(request.top_msg_id), None)
         return types.messages.AffectedHistory(pts=1, pts_count=1, offset=0)
+
+    def _raw_GetDiscussionMessageRequest(self, request: Any) -> Any:
+        """The copies of a post in the discussion group, newest first.
+
+        An album answers with every copied message; the thread hangs off the
+        oldest, which is the *last* one here. No thread is MSG_ID_INVALID.
+        """
+        from telethon import errors
+
+        found = self.world.discussions.get((self._chat_id(request.peer), int(request.msg_id)))
+        if found is None:
+            raise errors.MsgIdInvalidError(request=request)
+        group, ids = found
+        copies = [m for m in self.world.history(group) if m.id in ids]
+        return types.messages.DiscussionMessage(
+            messages=sorted(copies, key=lambda m: -m.id), unread_count=0, chats=[], users=[]
+        )
 
     def _raw_ReadDiscussionRequest(self, request: Any) -> bool:
         return True

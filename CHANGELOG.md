@@ -44,6 +44,13 @@ codes documented in `AGENT.md` are the public API.
   `reactions` clear those badges. `view` counts a channel view, or marks a
   voice or round note listened in a DM or group, and never consumes
   view-once media unless told to.
+- **Job action `comment`.** Comments under the channel post that triggered
+  the job, by replying to the post's copy in the linked discussion group,
+  after typing in that thread. Same keys as `reply`; one comment per album;
+  1 per 15 s and at most 60 an hour by default. `reply` could not do this: in
+  a channel it is refused for a subscriber and publishes a post for an admin.
+- **`message thread get <channel> <msg_id>`** names the discussion group and
+  the thread root of a post, also when it has no comments yet.
 - **Knobs on every action, or on the job as a default:** `delay` (a random
   delay from when the event arrived, which never blocks the bus), `percent`,
   `presence` (`leave`, `blip`, `session`, with optional `quiet_hours`),
@@ -109,6 +116,16 @@ codes documented in `AGENT.md` are the public API.
   `job disable` also drops what the job had queued.
 
 ### Fixed
+
+- **Comments on an album go to the right message.** `message send
+  --comment-to`, `message thread list` and `message thread disable` took the
+  album's last copy in the discussion group for the thread root; it is the
+  first. A post without comments now says so instead of "the message ID used
+  in the peer was invalid", and `thread list` on a message that is not a
+  channel post reads its replies instead of failing.
+- **Slow mode in one chat no longer stalls a job's other chats.** It held the
+  account's whole queue for that action and doubled its spacing; now only the
+  message concerned waits.
 
 - **The scheduled drawer is read whole, and `get --scheduled` finds its
   messages** (#71). `message list --scheduled` stopped at the first message

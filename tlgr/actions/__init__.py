@@ -61,4 +61,4 @@ def list_actions() -> list[str]:
 
 
 # Import built-in action modules so they self-register.
-from tlgr.actions import forward, react, read, reply, view  # noqa: E402, F401
+from tlgr.actions import comment, forward, react, read, reply, view  # noqa: E402, F401

@@ -47,13 +47,16 @@ interface keep working.
 Classification goes through `core.errors.classify`, the same table the CLI
 uses.
 
-* `RATE_LIMITED` (FLOOD_WAIT, slow mode): a job op sleeps a wait of up to
+* `RATE_LIMITED` (FLOOD_WAIT): a job op sleeps a wait of up to
   10 s inside the request (`flood_wait_max=10`); a longer one comes back and
   the item is rescheduled at `now + wait + 1..5 s`. The kind's pacer is held
   past the wait and its spacing doubles (up to 8x), recovering after ten
   minutes without another flood. An item gives up after 10 floods (an error).
   Floods are counted apart from transient failures, so one does not use up
   the other's retries.
+* Slow mode (SLOWMODE_WAIT) is rescheduled and counted the same way but does
+  not hold or slow the pacer: it is one chat's rule (Telethon treats it so
+  too), and one slow group would otherwise stall every other chat.
 * Retryable (`RETRYABLE`: network, timeouts, server errors, disconnected):
   three retries after about 5 s, 30 s and 2 min (each x1-1.5). An action
   that never expires (forward, read) then keeps retrying every ten minutes,
@@ -93,7 +96,7 @@ uses.
 
 ### Expiry
 
-React, view and reply expire 24 h after the event arrived; read and forward
+React, view, reply and comment expire 24 h after the event arrived; read and forward
 never. `pacing.<alias>.expire` overrides per kind with a duration, or
 `never`/`null`/`0`.
 
@@ -126,6 +129,30 @@ never. `pacing.<alias>.expire` overrides per kind with a duration, or
   The reply queue is never blocked for the typing time.
 * Text is sent as markdown, which is what `event.reply()` did with the
   client's default parse mode.
+
+### comment
+
+* A comment is a message in the linked discussion group replying to the copy
+  of the post there. `messages.getDiscussionMessage` maps the post to that
+  copy; `reply_to_msg_id` is the copy's id and `top_msg_id` stays unset, as in
+  the official apps (it is for forum topics and for replies inside a thread).
+* The thread root is the lowest id in the answer. For an album the server
+  returns every copied message, newest first. Telethon (`min`), TDLib
+  (`message_ids.back()`), Telegram Desktop (the first item of the group) and
+  Android (the last element) all agree.
+* The lookup is an operation of its own, `message.thread.get`, rather than
+  `message.send --comment-to`, because the scheduler must record the send
+  against the group *before* it happens; otherwise the echo of the comment is
+  taken for a manual takeover there.
+* One step, not two like reply: nothing is stored between attempts, so a retry
+  finds the thread again. The queue is held while typing (at most 15 s), which
+  is why `every` is 15 s.
+* The docs do not say when the copy appears. The action waits 5 s, then
+  treats "no thread" as "not yet" until the post is 60 s old. After that it is
+  an error, not a skip, so a job on a channel without comments is visible.
+* Album target: the first message, not the caption. Android opens comments
+  from `group.messages.get(0)`.
+* It never joins the group and never sets `allow_paid_stars`.
 
 ### forward
 

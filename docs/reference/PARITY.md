@@ -7,7 +7,7 @@ Coverage against the Telegram feature catalog, computed from the registry: every
 `covered` is implemented today. `acct%` is covered **plus** waived — an id this build genuinely cannot cover, named in `tlgr/data/parity_waivers.toml` with the reason and the MTProto method that is missing. Ids whose feasibility is `not-applicable` or `prohibited` are excluded from the denominator once and never counted again.
 
 ```
-catalog 2026-09-02 — 680 operations, 953 invocable paths
+catalog 2026-09-02 — 681 operations, 954 invocable paths
 
 domain                        covered    req       %   acct%  ops
 auth_sessions_security             89     89  100.0%  100.0%  45
@@ -17,7 +17,7 @@ contacts_users                    121    121  100.0%  100.0%  56
 dialogs_chats                     146    146  100.0%  100.0%  83
 groups_channels_admin             162    162  100.0%  100.0%  108
 media_files                       143    143  100.0%  100.0%  75
-messages_core                     167    167  100.0%  100.0%  61
+messages_core                     167    167  100.0%  100.0%  62
 polls_reactions_content           173    174   99.4%  100.0%  99
 profile_settings_privacy          178    178  100.0%  100.0%  109
 stories                           120    120  100.0%  100.0%  48
@@ -45,7 +45,7 @@ uncovered: 9 (9 waived with a reason)
 | `dialogs_chats` | 146 | 146 | 100.0% | 100.0% | 83 |
 | `groups_channels_admin` | 162 | 162 | 100.0% | 100.0% | 108 |
 | `media_files` | 143 | 143 | 100.0% | 100.0% | 75 |
-| `messages_core` | 167 | 167 | 100.0% | 100.0% | 61 |
+| `messages_core` | 167 | 167 | 100.0% | 100.0% | 62 |
 | `polls_reactions_content` | 173 | 174 | 99.4% | 100.0% | 99 |
 | `profile_settings_privacy` | 178 | 178 | 100.0% | 100.0% | 109 |
 | `stories` | 120 | 120 | 100.0% | 100.0% | 48 |

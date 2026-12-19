@@ -9,6 +9,7 @@ sends; the integration tests run the real operations against the fake client.
 
 from __future__ import annotations
 
+import inspect
 import random
 from types import SimpleNamespace
 from typing import Any
@@ -49,8 +50,8 @@ class RecordingRunner:
             raise pending.pop(0)
         result = self.results.get(op)
         if callable(result):
-            return result(request)
-        return result
+            result = result(request)
+        return await result if inspect.isawaitable(result) else result
 
     def ops(self, *names: str) -> list[str]:
         return [op for op, _, _ in self.calls if not names or op in names]
@@ -96,7 +97,12 @@ def private_update(
 
 
 def channel_update(
-    message_id: int, text: str = "post", *, channel: int = CHANNEL, media: Any = None
+    message_id: int,
+    text: str = "post",
+    *,
+    channel: int = CHANNEL,
+    media: Any = None,
+    grouped_id: int | None = None,
 ) -> types.UpdateNewChannelMessage:
     message = types.Message(
         id=message_id,
@@ -105,6 +111,7 @@ def channel_update(
         message=text,
         post=True,
         media=media,
+        grouped_id=grouped_id,
     )
     return types.UpdateNewChannelMessage(message=message, pts=1, pts_count=1)
 

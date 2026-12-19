@@ -655,3 +655,91 @@ class TestTheErrorTableEndToEnd:
         assert envelope["ok"] is True
         assert envelope["result"]["already"] is True
         assert envelope["meta"]["already"] is True
+
+
+GROUP = 6000
+GROUP_ID = -1000000000000 - GROUP
+
+
+class TestCommentThreads:
+    """A post's comments live under its copy in the linked discussion group."""
+
+    @pytest.fixture
+    def discussion(self, peers, world):
+        from fake_telethon import make_channel
+
+        world.add_channel(make_channel(GROUP, title="News chat", megagroup=True))
+        for message_id in (900, 901, 902):
+            world.add_message(GROUP_ID, "copy", message_id=message_id)
+        world.discussions[(CHANNEL_ID, 40)] = (GROUP_ID, [900])
+        # An album of two: the server lists its copies newest first.
+        world.discussions[(CHANNEL_ID, 41)] = (GROUP_ID, [901, 902])
+        return world
+
+    async def test_get_names_the_group_and_the_root(
+        self, live_daemon, client, in_thread, discussion
+    ):
+        thread = await result(
+            client, in_thread, "message.thread.get", {"chat": str(CHANNEL_ID), "msg_id": 40}
+        )
+        assert (thread["discussion_chat_id"], thread["root_id"]) == (GROUP_ID, 900)
+        assert (thread["chat_id"], thread["msg_id"]) == (CHANNEL_ID, 40)
+
+    async def test_an_album_thread_hangs_off_its_first_message(
+        self, live_daemon, client, in_thread, discussion
+    ):
+        thread = await result(
+            client, in_thread, "message.thread.get", {"chat": str(CHANNEL_ID), "msg_id": 41}
+        )
+        assert thread["root_id"] == 901
+
+    @pytest.mark.parametrize(("post", "root"), [(40, 900), (41, 901)])
+    async def test_comment_to_replies_to_the_root(
+        self, live_daemon, client, in_thread, discussion, post, root
+    ):
+        sent = await result(
+            client,
+            in_thread,
+            "message.send",
+            {"chat": str(CHANNEL_ID), "text": "nice", "comment_to": post},
+        )
+        assert sent["chat_id"] == GROUP_ID
+        request = discussion.called("SendMessageRequest")[0]
+        assert request.peer.channel_id == GROUP
+        assert request.reply_to.reply_to_msg_id == root
+
+    @pytest.mark.parametrize(
+        ("op", "request_"),
+        [
+            ("message.thread.get", {"msg_id": 99}),
+            ("message.send", {"text": "nice", "comment_to": 99}),
+        ],
+    )
+    async def test_no_thread_says_what_that_means(
+        self, live_daemon, client, in_thread, discussion, op, request_
+    ):
+        with pytest.raises(Exception) as caught:
+            await result(client, in_thread, op, {"chat": str(CHANNEL_ID), **request_})
+        assert classify(caught.value).exit_code == EXIT_NOT_FOUND
+        assert "no comment thread" in str(caught.value)
+        assert not discussion.called("SendMessageRequest")
+
+    async def test_thread_list_falls_back_to_the_chat_itself(
+        self, live_daemon, client, in_thread, discussion
+    ):
+        """MSG_ID_INVALID means "not a mapped post"; it used to end the command."""
+        items = await result(
+            client, in_thread, "message.thread.list", {"chat": str(GROUP_ID), "root_id": 99}
+        )
+        assert items == []
+
+    async def test_thread_disable_deletes_the_root_copy(
+        self, live_daemon, client, in_thread, discussion
+    ):
+        await result(
+            client,
+            in_thread,
+            "message.thread.disable",
+            {"chat": str(CHANNEL_ID), "msg_id": 41},
+        )
+        assert [m.id for m in discussion.history(GROUP_ID)] == [900, 902]

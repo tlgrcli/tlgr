@@ -100,6 +100,9 @@ class Action:
     #: One action per album (the official apps attach album reactions to one
     #: message), instead of one per message of the group.
     album_once: bool = False
+    #: Where an `album_once` action lands: the message carrying the caption,
+    #: or (False) the first message of the album.
+    album_to_caption: bool = True
     accepts_processors: bool = False
 
     def parse(self, config: Any) -> dict[str, Any]:

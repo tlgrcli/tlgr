@@ -65,6 +65,10 @@ DEFAULT_PACING: dict[str, PacingRule] = {
     "view": PacingRule(every=2.0),
     "forward": PacingRule(every=1.5),
     "reply": PacingRule(every=1.5),
+    # Public, and often in a group the account is not a member of. 15 s is
+    # also the longest the action types for, so one comment's typing never
+    # eats into the gap before the next.
+    "comment": PacingRule(every=15.0, per_hour=60),
 }
 
 #: The spacing multiplier is drawn from this range.

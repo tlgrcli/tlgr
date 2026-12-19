@@ -68,6 +68,10 @@ class _Fake:
 
 @pytest.fixture
 def fake(monkeypatch: pytest.MonkeyPatch) -> _Fake:
+    # The command tree is built on first use, and building it installs the real
+    # dispatcher. Build it now, or the first `batch` in this process replaces
+    # the fake below and starts a daemon.
+    assert cli.commands
     dispatcher = _Fake()
     monkeypatch.setattr(gen, "_dispatch", dispatcher)
     monkeypatch.delenv("TLGR_REQUIRE_ACCOUNT", raising=False)

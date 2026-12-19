@@ -304,3 +304,30 @@ class TestReactReadViewEndToEnd:
         sent = world.called("GetMessagesViewsRequest")[0]
         assert sent.increment is True
         assert list(sent.id) == [5]
+
+
+class TestCommentEndToEnd:
+    async def test_a_comment_replies_to_the_copy_in_the_discussion_group(self, bus, env, world):
+        group = -1000000006000
+        world.add_channel(make_channel(6000, title="Chat", megagroup=True))
+        world.add_message(group, "breaking", message_id=900)
+        world.discussions[(SOURCE_MARKED, 5)] = (group, [900])
+        config = _parse_job(
+            {
+                "name": "commenter",
+                "account": "work",
+                "actions": [{"comment": {"text": "**first**", "typing": False}}],
+            }
+        )
+        job = Gateway(config, env.client, bus=bus, scheduler=env.scheduler)
+        await _running(job, bus)
+        try:
+            await bus.deliver(_channel_post())
+            await until(lambda: world.called("SendMessageRequest"), clock=env.clock)
+        finally:
+            await job.stop()
+        sent = world.called("SendMessageRequest")[0]
+        assert sent.peer.channel_id == 6000
+        assert sent.reply_to.reply_to_msg_id == 900
+        assert sent.reply_to.top_msg_id is None
+        assert sent.message == "first"

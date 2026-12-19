@@ -14,14 +14,15 @@ scheduler's own tasks:
 * **coalescing** - reads (per chat and topic) and views (per chat) that are
   due together go out as one call;
 * **react implies read** - see `ensure_read`;
-* **quiet hours** - read, view, react and reply are held until the window
+* **quiet hours** - read, view, react, reply and comment are held until the window
   ends, then released through the pacer;
-* **expiry** - react, view and reply give up 24 hours after the event;
+* **expiry** - react, view, reply and comment give up 24 hours after the event;
 * **manual takeover** - when the account reads the chat or writes in it from
   another device, pending items for messages up to that point are dropped
   according to their `on_takeover` mode. tlgr's own reads and sends are told
   apart by the ids it recorded doing them;
-* **retries** - FLOOD_WAIT reschedules after the wait and slows the queue;
+* **retries** - FLOOD_WAIT reschedules after the wait and slows the queue (slow
+  mode, which belongs to one chat, only reschedules the item);
   a transient failure retries with backoff; anything else is an error;
 * **persistence** - every change is written (debounced) to
   `accounts/<alias>/pending.json`, and `resume()` reloads it at boot.
@@ -659,11 +660,16 @@ class ActionScheduler:
         message = f"{body.code}: {_rpc_name(exc)}{body.message}"
         if body.code == "RATE_LIMITED":
             wait = float(body.wait_seconds or 30)
-            self.pacers[action.name].penalize(now, wait)
+            # Slow mode is one chat's rule, not the account's: holding the
+            # whole queue would let one group stall every other chat.
+            slow_mode = type(exc).__name__ == "SlowModeWaitError"
+            if not slow_mode:
+                self.pacers[action.name].penalize(now, wait)
             log.warning(
-                "[%s] %s hit FLOOD_WAIT %ss on %s; rescheduled",
+                "[%s] %s hit %s %ss on %s; rescheduled",
                 batch[0].job,
                 action.name,
+                "SLOWMODE_WAIT" if slow_mode else "FLOOD_WAIT",
                 int(wait),
                 self.account,
             )

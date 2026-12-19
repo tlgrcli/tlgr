@@ -2,7 +2,7 @@
 
 # Command reference
 
-681 operations across 47 groups, generated from the operation registry. Groups still served by v1's hand-written commands are not listed here; they arrive with their own PR.
+687 operations across 47 groups, generated from the operation registry. Groups still served by v1's hand-written commands are not listed here; they arrive with their own PR.
 
 | Group | Operations | Reference |
 |---|---:|---|
@@ -16,7 +16,7 @@
 | `chat` | 117 | [chat.md](chat.md) |
 | `conference` | 9 | [conference.md](conference.md) |
 | `config` | 13 | [config.md](config.md) |
-| `contact` | 20 | [contact.md](contact.md) |
+| `contact` | 23 | [contact.md](contact.md) |
 | `daemon` | 14 | [daemon.md](daemon.md) |
 | `draft` | 3 | [draft.md](draft.md) |
 | `emoji` | 3 | [emoji.md](emoji.md) |
@@ -27,10 +27,10 @@
 | `gift` | 19 | [gift.md](gift.md) |
 | `giveaway` | 6 | [giveaway.md](giveaway.md) |
 | `inline` | 7 | [inline.md](inline.md) |
-| `job` | 8 | [job.md](job.md) |
+| `job` | 10 | [job.md](job.md) |
 | `location` | 9 | [location.md](location.md) |
 | `media` | 28 | [media.md](media.md) |
-| `message` | 39 | [message.md](message.md) |
+| `message` | 40 | [message.md](message.md) |
 | `net` | 5 | [net.md](net.md) |
 | `notify` | 7 | [notify.md](notify.md) |
 | `passport` | 5 | [passport.md](passport.md) |

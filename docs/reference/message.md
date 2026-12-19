@@ -2,7 +2,7 @@
 
 # `tlgr message`
 
-39 operations. Every one takes the global flags (`--json`, `--plain`, `-a/--account`, `--results-only`, `--select`, `--dry-run`, `--yes`, `--no-input`, `--flood-wait-max`, `-v`) anywhere on the line.
+40 operations. Every one takes the global flags (`--json`, `--plain`, `-a/--account`, `--results-only`, `--select`, `--dry-run`, `--yes`, `--no-input`, `--flood-wait-max`, `-v`) anywhere on the line.
 
 | Command | Summary |
 |---|---|
@@ -36,6 +36,7 @@
 | [`message suggested edit`](#tlgr-message-suggested-edit) | Change your own pending suggested post |
 | [`message summarize`](#tlgr-message-summarize) | Summarize a long message with AI |
 | [`message thread disable`](#tlgr-message-thread-disable) | Disable comments on a single channel post |
+| [`message thread get`](#tlgr-message-thread-get) | Find the comment thread of a channel post |
 | [`message thread list`](#tlgr-message-thread-list) | List the replies of a thread or the comments under a post |
 | [`message tone delete`](#tlgr-message-tone-delete) | Delete a composition tone you authored |
 | [`message tone get`](#tlgr-message-tone-get) | Show one composition tone and preview it |
@@ -89,7 +90,7 @@ Composing a rich body needs layer 229 and is refused with NOT_SUPPORTED.
 
 Delete messages for me or for everyone.
 
-In a channel or supergroup a delete is always for everyone — `channels.deleteMessages` has no revoke flag — so --for-me is only meaningful in private chats and basic groups.
+In a channel or supergroup a delete is always for everyone (`channels.deleteMessages` has no revoke flag), so --for-me is only meaningful in private chats and basic groups. There, Telegram deletes by bare id across the whole account, so each id is first checked to be a message of CHAT: a typed id that is not is refused and nothing is deleted; ids from a range that are not are skipped and listed in `skipped`.
 
 ```
 tlgr message delete <CHAT> [MSG_ID]... [OPTIONS]
@@ -532,7 +533,7 @@ tlgr message list <CHAT> [OPTIONS]
 | `--reactions/--no-reactions` | flag | `True` | Include reactions. |
 | `--reverse` | flag |  | Oldest first. |
 | `--saved-peer` | chat |  | In Saved Messages: one origin. |
-| `--scheduled` | flag |  | List the scheduled drawer. |
+| `--scheduled` | flag |  | List the whole scheduled drawer, by send time. |
 | `--sender` | flag |  | Include sender info and admin rank. |
 | `--since` | datetime |  | Only messages after this time. |
 | `--topic` | msg-id |  | Only this topic / thread. |
@@ -1182,6 +1183,33 @@ $ tlgr message thread disable @channel 4242 --json
 <details><summary>Catalog coverage (1 full, 0 partial)</summary>
 
 Full: `messages-core.comments-disable-on-post`
+
+</details>
+
+### `message thread get`
+
+Find the comment thread of a channel post.
+
+A post's comments are the replies to its copy in the linked discussion group. This names that group and the copy's id; `message send --comment-to` and the `comment` job action post there. NOT_FOUND means the post has no comments section.
+
+```
+tlgr message thread get <CHAT> <MSG_ID> [OPTIONS]
+```
+
+**returns `CommentThread`**
+
+| Argument | Type | Required | Meaning |
+|---|---|---|---|
+| `CHAT` | chat | yes | Channel or group. |
+| `MSG_ID` | msg-id | yes | Post or thread root. |
+
+```console
+$ tlgr message thread get @channel 4242 --json
+```
+
+<details><summary>Catalog coverage (1 full, 0 partial)</summary>
+
+Full: `messages-core.comments-view`
 
 </details>
 

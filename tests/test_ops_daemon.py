@@ -476,6 +476,14 @@ class TestConfigValidate:
         assert report.ok is False
         assert "unknown event type" in report.errors[0].message
 
+    def test_a_bad_job_knob_is_an_error(self, tlgr_home):
+        (tlgr_home / "jobs.yaml").write_text(
+            "jobs:\n  - name: dm\n    actions:\n      - react: {emoji: '👍', percent: 140}\n"
+        )
+        report = local("config.validate", {"file": "jobs"})
+        assert report.ok is False
+        assert "percent" in report.errors[0].message
+
 
 class TestConfigServer:
     async def test_it_reads_the_server_limits(self, live_daemon, client, in_thread):
@@ -520,6 +528,17 @@ class TestConfigCountries:
 
 
 class TestJobs:
+    def test_a_job_row_always_says_whether_it_is_enabled_and_running(self):
+        """With `omit_defaults`, an enabled, stopped job printed `-` in both columns."""
+        import msgspec
+
+        from tlgr.models.daemon import JobState
+
+        row = msgspec.to_builtins(JobState(name="archive", enabled=True, running=False))
+        assert row["enabled"] is True
+        assert row["running"] is False
+        assert row["matched"] == 0
+
     def test_a_job_is_added_from_flags(self, tlgr_home):
         added = local(
             "job.add",

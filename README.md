@@ -2,7 +2,7 @@
 
 <p align="center"><img src="assets/brand/logo-512.png" width="160" alt="tlgr logo"></p>
 
-<p align="center"><a href="https://www.producthunt.com/products/tlgr"><img src="https://img.shields.io/badge/Product_Hunt-Launching_Sep_29-DA552F?style=for-the-badge&logo=producthunt&logoColor=white" alt="tlgr is launching on Product Hunt on September 29"></a></p>
+<p align="center"><a href="https://www.producthunt.com/products/tlgr"><img src="https://img.shields.io/badge/Product_Hunt-Live_now-DA552F?style=for-the-badge&logo=producthunt&logoColor=white" alt="tlgr is live on Product Hunt"></a></p>
 
 Full Telegram account control from the terminal. Agent-friendly, daemon-based, with webhook event push.
 
@@ -705,14 +705,14 @@ re-drives them.
 
 ## Gateway -- Background Jobs
 
-tlgr also ships with a deterministic, always-on Gateway that runs background jobs on your Telegram account. Define declarative pipelines in `~/.tlgr/jobs.yaml` that automatically react to incoming messages -- auto-reply, auto-forward, filter by chat type, time of day, content, and more.
+tlgr also ships with a deterministic, always-on Gateway that runs background jobs on your Telegram account. Define declarative pipelines in `~/.tlgr/jobs.yaml` that automatically react to incoming messages -- auto-reply, comment under channel posts, auto-forward, filter by chat type, time of day, content, and more.
 
 ```mermaid
 flowchart LR
     TG["Telegram event"] --> F["Filters"]
     F -->|"passed"| P["Processors"]
     P --> A["Actions"]
-    A --> R["reply / forward / ..."]
+    A --> R["reply / comment / forward / ..."]
 ```
 
 A few examples of what you can do:
@@ -798,6 +798,41 @@ answer any other way:
 `--select` projects fields by dot path. Paginated operations return
 `{items, has_more, next_cursor, total}` with an opaque signed cursor.
 
+### Python library for bulk jobs
+
+Every `tlgr --json ...` invocation starts Python and imports the CLI before it
+reaches the daemon: about a second, against a round trip of a fifth of that.
+A script that loops over thousands of operations through the CLI spends most
+of its time starting Python. `tlgr.Client` pays that once:
+
+```python
+import time
+
+from tlgr import Client
+from tlgr.client import RateLimitError, SpamFlagError
+
+tg = Client("work")  # the account is required: it is never guessed
+
+for chat, text in rows:
+    try:
+        envelope = tg.op("message.send", {"chat": chat, "text": text})
+    except RateLimitError as exc:  # exit 7 on the CLI
+        time.sleep(exc.wait_seconds)
+    except SpamFlagError:  # exit 9: stop sending from this account
+        break
+```
+
+`op(op_id, params)` takes any operation id (the ones `tlgr schema` lists)
+and the request fields as a dict, and returns the envelope `--json` prints.
+`result()` returns only `result`, `op(..., fetch_all=True)` walks every page,
+and `stream()` yields the NDJSON frames of a streaming operation. Failures
+raise the daemon's classified error (`RateLimitError.wait_seconds`,
+`SpamFlagError`, `NotFoundError`, ...), each carrying the `code` and
+`exit_code` the CLI would exit with. It keeps the CLI's guards: a
+`.production` home is refused, `TLGR_ENABLE_COMMANDS` is honoured, and there
+is no default-account fallback at all. Importing it does not import the CLI,
+the operation registry or Telethon. See [AGENT.md](AGENT.md#python-library).
+
 ### Stable exit codes
 
 ```bash
@@ -828,16 +863,21 @@ Restrict which commands an agent can run:
 
 ```bash
 tlgr --enable-commands="message,chat,schema" send @user "hi"    # allowed
-tlgr --enable-commands="message,chat,schema" account remove foo  # blocked (exit 2)
+tlgr --enable-commands="message,chat,schema" account remove foo  # blocked (exit 6)
+tlgr --enable-commands="*:read" message list @user               # reads only
 ```
 
 Or via environment: `TLGR_ENABLE_COMMANDS=message,chat,schema`.
 
-For generated commands the allowlist is matched by canonical operation id and
-enforced **inside the daemon**, so an alias cannot be used to get past it
-(`--enable-commands message.list` permits `tlgr msg list`), and a blocked
-operation exits 6. It is a usability guard, not a sandbox: anything that can
-reach the socket can reach the session. See [SECURITY.md](SECURITY.md).
+The allowlist is matched by canonical operation id, so an alias cannot be used
+to get past it (`--enable-commands message.list` permits `tlgr msg list`), and
+a blocked operation exits 6. The flag is checked by the CLI; for a restriction
+the daemon enforces on every request, set `[policy] allow` / `deny` in
+`config.toml`, where an entry that matches no operation stops the daemon from
+starting. `*:read` never includes operations that reveal credentials
+(`account export`, `auth code list`, ...). It is a usability guard, not a
+sandbox: anything that can reach the socket can reach the session. See
+[SECURITY.md](SECURITY.md).
 
 ### JSON transforms
 
@@ -923,6 +963,10 @@ jobs:
     account: work
     # ...
 ```
+
+## Privacy
+
+tlgr runs on your machine and has no telemetry; it only talks to Telegram, and to a webhook or proxy if you configure one. See [PRIVACY.md](PRIVACY.md).
 
 ## License
 

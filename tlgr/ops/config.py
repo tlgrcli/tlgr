@@ -245,6 +245,17 @@ _CATALOGUE: tuple[tuple[ConfigKey, tuple[str, str]], ...] = (
         50,
         "Messages re-read per channel after a differenceTooLong.",
     ),
+    _key(
+        "daemon.catch_up_interval",
+        "daemon",
+        "catch_up_interval",
+        "int",
+        0,
+        "Seconds between forced catch-ups (one getDifference each) while an "
+        "account is online; 0 is off. Values below 30 are raised to 30. Bounds "
+        "how late an update missed on a flaky network can arrive.",
+        restart=True,
+    ),
     # -- flood -------------------------------------------------------------
     _key(
         "flood.sleep_threshold",
@@ -1034,11 +1045,15 @@ async def config_validate(ctx: OpContext, req: ConfigValidateReq) -> ValidationR
     if req.file in (None, "config"):
         checked.append("config.toml")
         try:
-            load_app_config(paths.base)
+            app = load_app_config(paths.base)
         except Exception as exc:
             errors.append(ValidationIssue(file="config.toml", message=str(exc)))
+        else:
+            errors.extend(_validate_policy(app.policy.allow, app.policy.deny))
         for section, block in _raw().items():
-            if not isinstance(block, dict):
+            # `[policy]` is decoded strictly, so its unknown keys are already
+            # errors above rather than warnings here.
+            if not isinstance(block, dict) or section == "policy":
                 continue
             for field in block:
                 if not any(pair == (section, field) for pair in _FIELDS.values()):
@@ -1075,15 +1090,35 @@ async def config_validate(ctx: OpContext, req: ConfigValidateReq) -> ValidationR
     )
 
 
+def _validate_policy(allow: list[str], deny: list[str]) -> list[ValidationIssue]:
+    """Every `[policy]` entry that matches no operation, as the daemon sees it.
+
+    The daemon refuses to start on these, so they are errors, not warnings:
+    a misspelled deny entry denies nothing.
+    """
+    from tlgr.policy import Policy
+
+    return [
+        ValidationIssue(
+            file="config.toml", key=f"policy.{problem.split(':', 1)[0]}", message=problem
+        )
+        for problem in Policy(allow=list(allow), deny=list(deny)).problems()
+    ]
+
+
 def _validate_jobs(base: Any) -> list[ValidationIssue]:
     from tlgr.actions import get_action
-    from tlgr.gateway.config import load_gateway_configs
+    from tlgr.gateway.config import load_jobs_file
 
     issues: list[ValidationIssue] = []
     try:
-        configs = load_gateway_configs(base)
+        jobs_file = load_jobs_file(base)
     except Exception as exc:
         return [ValidationIssue(file="jobs.yaml", message=str(exc))]
+    # Unknown keys, bad durations, percents, presence modes, pacing: the same
+    # parser the daemon runs, so "validate passed" means "the daemon loads it".
+    issues.extend(ValidationIssue(file="jobs.yaml", message=p) for p in jobs_file.problems)
+    configs = jobs_file.jobs
     for config in configs:
         if not config.name:
             issues.append(ValidationIssue(file="jobs.yaml", message="a job has no `name`"))

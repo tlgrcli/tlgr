@@ -1363,7 +1363,8 @@ TelegramClient(
     sequential_updates=True,            # ordered dispatch into the bus
     raise_last_call_error=True,         # real RPC errors, not ValueError('unsuccessful 5 times')
     entity_cache_limit=int(cfg.limits.entity_cache),        # default 20_000
-    connection_retries=None,            # our supervisor owns backoff            (checklist 3)
+    connection_retries=1,               # one quick retry, then the              (checklist 3)
+                                        # supervisor owns backoff; None = forever
     retry_delay=1, request_retries=cfg.limits.request_retries,
     auto_reconnect=True, timeout=cfg.network.connect_timeout,
     flood_sleep_threshold=cfg.flood.sleep_threshold,
@@ -1390,10 +1391,11 @@ while not stopping:
         await client.connect()
         if not await client.is_user_authorized(): -> needs_login; return
         me = await client.get_me()
-        await warm_entity_cache()          # one iter_dialogs pass: seeds access hashes AND
-                                           # channel pts, without which catch_up skips channels
         await client.catch_up()            # checklist 1 & 2
         state = online; backoff.reset()
+        spawn(warm_entity_cache())         # one iter_dialogs pass in the background, once per
+                                           # session: seeds access hashes and pts for channels
+                                           # the update state has never seen
         await client.disconnected          # resolves on drop or fatal error
     except Exception as e:
         cls = classify_auth(e)             # core/errors.py
@@ -1404,7 +1406,8 @@ while not stopping:
 
 Additional triggers for `catch_up()`:
 
-* after **every** successful reconnect (Telethon's `_handle_auto_reconnect` only calls `get_me()`) — implemented by wrapping the client's reconnect callback in `core/telethon_compat.py`;
+* after **every** successful reconnect (Telethon's `_handle_auto_reconnect` only calls `get_me()`): implemented by wrapping the callback the client's `MTProtoSender` holds (`_auto_reconnect_callback`, captured at construction) in `core/telethon_compat.py`. When Telethon's own retries run out, `disconnected` resolves and the supervisor reconnects and catches up itself;
+* every `[daemon] catch_up_interval` seconds while online, when set (off by default, floor 30 s);
 * on a **wall-clock jump** > 60 s (laptop sleep): a 30 s ticker comparing `time.time()` deltas to `time.monotonic()` deltas;
 * on a `DifferenceTooLong` / `ChannelDifferenceTooLong` observation (below);
 * every 15 min of complete silence, as a belt-and-braces backstop, and after `getDifference` failures with 2→64 s backoff (checklist 10);
@@ -1649,7 +1652,7 @@ Numeric suffixes are stripped before lookup and re-exposed as parameters (`FLOOD
 | Peer-uid check | middleware reads `request.transport.get_extra_info("socket")`; Linux `SO_PEERCRED` (`struct 3i` → pid, uid, gid), macOS `SOL_LOCAL(0)/LOCAL_PEERCRED(1)` → `struct xucred`, uid at bytes 4–8 (**verified on Darwin 25.6**); mismatch → 403 and a WARN log with the peer pid | SEC-01 |
 | Token fallback | `~/.tlgr/ipc.token` (32 random bytes, 0600) sent as `X-Tlgr-Token`, compared with `hmac.compare_digest`. Required when the platform gives no peer credentials, or when `[security] require_token = true` | SEC-01 |
 | Alias validation | `^[A-Za-z0-9_-]{1,64}$` in **one** function, called before any path is built, in `AccountManager`, the daemon and the CLI; read paths never `mkdir` | SEC-02 |
-| Policy in the daemon | `--enable-commands`/`[policy] allow`/`~/.tlgr/policies/<name>.toml` bound to a token; enforced by canonical op id after alias canonicalisation, in the CLI *and* the daemon; `deny` beats `allow`; `mutating`/`destructive` can be denied wholesale (`allow = ["*:read"]`) | SEC-04 |
+| Policy in the daemon | `--enable-commands`/`[policy] allow`/`~/.tlgr/policies/<name>.toml` bound to a token; enforced by canonical op id after alias canonicalisation, in the CLI *and* the daemon; `deny` beats `allow`; `mutating`/`destructive` can be denied wholesale (`allow = ["*:read"]`). As built: the daemon enforces `[policy]` only and `--enable-commands` is a CLI check, both through `tlgr/policy.py`; every entry must match an operation; ops tagged `bearer-credential` are `*:credential`, never `*:read` | SEC-04 |
 | Logout on removal | `account.remove` → `auth.logOut` (+ optional `DestroyAuthKey`) before deleting; `--keep-session` opts out; `account session list/revoke/revoke-others/confirm/ttl` land in PR-2 | SEC-03 |
 | Secrets never in argv | `--password-env` (default `TLGR_2FA_PASSWORD`), `--password-stdin`, `--password-file`; same for `--token-env`. The `SECRET` param type refuses to generate a value-taking flag at all | STYLE §3 |
 | Access log off | `web.AppRunner(app, access_log=None)` | SEC-05 |
@@ -1762,6 +1765,7 @@ event_buffer = 4096               # per-account ring buffer
 event_workers = 8                 # bounded pool; per-chat order preserved
 resync_depth = 50                 # messages re-read per dialog after *TooLong
 state_save_interval = 60
+catch_up_interval = 0             # seconds between forced catch-ups; 0 = off, floor 30
 log_level = "info"
 
 [identity]                        # honest initConnection strings; stable across restarts
@@ -2030,7 +2034,7 @@ Deferred to the group PRs (with the S1 ones called out): COR-03 (`chat create`, 
 15. `tlgr schema --json` validates as JSON Schema draft 2020-12 and contains request+response schemas and an example for every registered op, `message send` included (COR-33).
 16. `make docs` and `make parity` produce no diff; `docs/reference/message.md` exists and is generated.
 17. `tlgr agent parity --json` reports `messages_core` at ≥ 95 % with the remaining ids waived and named.
-18. `tlgr --enable-commands message.list message send @x hi` exits 6 from the **daemon** (verified by calling `/v1/op` directly with the policy set), and so does the alias form `tlgr --enable-commands message.list send @x hi`.
+18. `tlgr --enable-commands message.list message send @x hi` exits 6, and so does the alias form `tlgr --enable-commands message.list send @x hi`. The flag is checked in the CLI; the daemon enforces `config.toml [policy]` with the same matcher (`tlgr/policy.py`), verified by calling `/v1/op` directly with `[policy] allow = ["message.list"]` set. (As built: `OpRequest` carries no policy, so the daemon never sees `--enable-commands`; token-bound policy files are not implemented.)
 19. Upgrading the daemon protocol under a running old daemon triggers exactly one restart with a message on stderr, and `--no-daemon-restart` yields exit 11.
 20. `tlgr daemon stop` drains a 30 s in-flight request instead of killing it, and the account state files are written.
 

@@ -771,7 +771,7 @@ $ tlgr bot ephemeral delete @alice 12 --json
 
 Send an ephemeral ('only you can see this') bot message.
 
-Layer 229. Exits 13 (NOT_SUPPORTED) until the pinned Telethon speaks it: hand-rolling the request would mean guessing at constructor ids for parameters nobody has published.
+Reserved. Exits 13 (NOT_SUPPORTED) until tlgr implements ephemeral messages.
 
 ```
 tlgr bot ephemeral send <CHAT> <TEXT> [OPTIONS]
@@ -1106,7 +1106,7 @@ tlgr bot press <CHAT> [MSG_ID] [OPTIONS]
 | `--peers` | chat |  | CONSENT: peers to share (repeatable). |
 | `--poll` | text |  | CONSENT: poll 'Question?:A,B,C'. |
 | `--quiz` | flag |  | Make the --poll a quiz. |
-| `--rich-button` | int |  | Button in a layer-229 rich message. |
+| `--rich-button` | int |  | Button in a rich message (not implemented). |
 | `--share-geo` | text |  | CONSENT: send this location. |
 | `--share-phone` | flag |  | CONSENT: send my phone number to the bot. |
 | `--switch-to` | chat |  | Chat to run a switch-inline query in. |
@@ -1339,7 +1339,7 @@ Full: `bots.report-bot-or-app`
 
 Partial: `bots.miniapp-panel-menu`
 
-Installing and removing a mini app is `bot attach toggle`; reporting an ephemeral message needs layer 229 and exits 13.
+Installing and removing a mini app is `bot attach toggle`; reporting reporting an ephemeral message is not implemented and exits 13.
 
 </details>
 

@@ -2,7 +2,7 @@
 
 `chat similar`, `chat sponsored`, `chat suggestion`, `chat suggested-post`,
 `chat verification`, `chat direct` (channel DMs), `chat affiliate` (Stars
-referral bots), and the two layer-229 surfaces — `chat community` and
+referral bots), and two reserved surfaces — `chat community` and
 `chat welcome` — that are registered and refuse.
 
 Two deliberate refusals live here.
@@ -12,10 +12,9 @@ Two deliberate refusals live here.
   `clickSponsoredMessage` are impressions, and a headless CLI has no
   viewport, so sending them would be reporting an impression that did not
   happen. The owner-side switch is `chat setting set --ads off`.
-* **Communities and welcome messages are layer 229.** Telethon 1.44 speaks
-  layer 227 and has no request class for `communities.*` or the
-  `ephemeral.*` welcome methods, so those seven commands are registered and
-  exit 13 with the reason (`ops/_layer.py`). Registering them is the point:
+* **Communities and welcome messages are not implemented yet.** tlgr does
+  not call `communities.*` or the `ephemeral.*` welcome methods, so those
+  seven commands are registered and exit 13 with the reason (`ops/_layer.py`). Registering them is the point:
   a command that refuses with an explanation teaches an agent what is
   missing, and a command that is absent teaches it nothing.
 
@@ -788,7 +787,7 @@ SPEC_AFFILIATE_SET = OperationSpec(
 
 
 # ---------------------------------------------------------------------------
-# chat community — layer 229, registered and refusing
+# chat community — reserved, registered and refusing
 # ---------------------------------------------------------------------------
 
 
@@ -802,7 +801,7 @@ class CommunityCreateReq(Request):
 
 
 async def create_community(ctx: OpContext, req: CommunityCreateReq) -> CommunityResult:
-    """Reserved: `communities.create` is layer 229 and Telethon speaks 227."""
+    """Reserved: `communities.create` is not called yet."""
     _layer.community_gap("chat community create", "communities.create")
     raise AssertionError  # pragma: no cover - community_gap always raises
 
@@ -814,17 +813,16 @@ SPEC_COMMUNITY_CREATE = OperationSpec(
     impl=create_community,
     summary="Create a Community (a hub grouping several chats)",
     description=(
-        "Registered and refusing with NOT_SUPPORTED (exit 13): the whole "
-        "Community surface arrived in MTProto layer 229 and Telethon 1.44 "
-        "speaks 227, so there is no request class to send. The command shape "
-        "is settled and will start working with the layer uplift."
+        "Registered and refusing with NOT_SUPPORTED (exit 13): tlgr does not "
+        "implement Communities yet. The command shape is settled, so nothing "
+        "about it changes when it starts working."
     ),
     mutating=True,
     columns=("community_id", "title"),
     example={"community_id": 0, "title": "Release hub"},
     example_args="chat community create 'Release hub'",
     covers=("groups-channels-admin.community-create",),
-    tags=frozenset({"layer-gap"}),
+    tags=frozenset({"not-implemented"}),
 )
 
 
@@ -849,7 +847,7 @@ class CommunityListReq(Request):
 
 
 async def list_communities(ctx: OpContext, req: CommunityListReq) -> Page[CommunityRow]:
-    """Reserved: `communities.getJoinedCommunities` is layer 229."""
+    """Reserved: `communities.getJoinedCommunities` is not called yet."""
     _layer.community_gap(
         "chat community list",
         "communities.getJoinedCommunities / getPeerLinkRequests / getParticipantJoinedChats",
@@ -863,7 +861,7 @@ SPEC_COMMUNITY_LIST = OperationSpec(
     response=Page[CommunityRow],
     impl=list_communities,
     summary="List my communities, a community's chats, or its pending link requests",
-    description="Registered and refusing with NOT_SUPPORTED (exit 13): layer 229.",
+    description="Registered and refusing with NOT_SUPPORTED (exit 13): not implemented yet.",
     paginated=PageKind.PARTICIPANTS,
     columns=("id", "title", "type"),
     example={"items": [], "has_more": False},
@@ -874,10 +872,10 @@ SPEC_COMMUNITY_LIST = OperationSpec(
         "groups-channels-admin.community-manage-links",
     ),
     coverage_note=(
-        "The whole Community surface is layer-229 and refuses with a reason; "
+        "The whole Community surface is reserved and refuses with a reason; "
         "`chat community set` and `chat community ban` own the two ids."
     ),
-    tags=frozenset({"layer-gap"}),
+    tags=frozenset({"not-implemented"}),
 )
 
 
@@ -897,7 +895,7 @@ class CommunitySetReq(Request):
 
 
 async def set_community(ctx: OpContext, req: CommunitySetReq) -> CommunityResult:
-    """Reserved: `communities.togglePeerLink` is layer 229."""
+    """Reserved: `communities.togglePeerLink` is not called yet."""
     _layer.community_gap(
         "chat community set",
         "communities.togglePeerLink / togglePeerLinkRequestApproval / "
@@ -912,15 +910,15 @@ SPEC_COMMUNITY_SET = OperationSpec(
     response=CommunityResult,
     impl=set_community,
     summary="Add, hide, remove a chat in a community, or answer a link request",
-    description="Registered and refusing with NOT_SUPPORTED (exit 13): layer 229.",
+    description="Registered and refusing with NOT_SUPPORTED (exit 13): not implemented yet.",
     mutating=True,
     columns=("community_id", "chat_id", "state"),
     example={"community_id": 0, "chat_id": -1001500, "state": "visible"},
     example_args="chat community set @myhub @mygroup visible",
     covers=("groups-channels-admin.community-manage-links",),
     covers_partial=("groups-channels-admin.community-link-requests",),
-    coverage_note="Layer-229 surface; `chat community ban` owns the link-requests id.",
-    tags=frozenset({"layer-gap"}),
+    coverage_note="Reserved surface; `chat community ban` owns the link-requests id.",
+    tags=frozenset({"not-implemented"}),
 )
 
 
@@ -931,7 +929,7 @@ class CommunityBanReq(Request):
 
 
 async def ban_community(ctx: OpContext, req: CommunityBanReq) -> CommunityResult:
-    """Reserved: `communities.toggleParticipantBanned` is layer 229."""
+    """Reserved: `communities.toggleParticipantBanned` is not called yet."""
     _layer.community_gap("chat community ban", "communities.toggleParticipantBanned")
     raise AssertionError  # pragma: no cover - community_gap always raises
 
@@ -942,19 +940,19 @@ SPEC_COMMUNITY_BAN = OperationSpec(
     response=CommunityResult,
     impl=ban_community,
     summary="Ban a member from a whole community",
-    description="Registered and refusing with NOT_SUPPORTED (exit 13): layer 229.",
+    description="Registered and refusing with NOT_SUPPORTED (exit 13): not implemented yet.",
     mutating=True,
     destructive=True,
     columns=("community_id", "user_id", "banned"),
     example={"community_id": 0, "user_id": 4242, "banned": True},
     example_args="chat community ban @myhub @spammer --yes",
     covers=("groups-channels-admin.community-link-requests",),
-    tags=frozenset({"layer-gap"}),
+    tags=frozenset({"not-implemented"}),
 )
 
 
 # ---------------------------------------------------------------------------
-# chat welcome — layer 229, registered and refusing
+# chat welcome — reserved, registered and refusing
 # ---------------------------------------------------------------------------
 
 
@@ -963,7 +961,7 @@ class WelcomeListReq(Request):
 
 
 async def list_welcome(ctx: OpContext, req: WelcomeListReq) -> list[WelcomeMessage]:
-    """Reserved: `ephemeral.getWelcomeMessages` is layer 229."""
+    """Reserved: `ephemeral.getWelcomeMessages` is not called yet."""
     _layer.welcome_gap("chat welcome list", "ephemeral.getWelcomeMessages")
     raise AssertionError  # pragma: no cover - welcome_gap always raises
 
@@ -977,16 +975,15 @@ SPEC_WELCOME_LIST = OperationSpec(
     description=(
         "Registered and refusing with NOT_SUPPORTED (exit 13). "
         "`chatFull.has_welcome_messages` advertises them, but the "
-        "`ephemeral.*` methods that read them are layer 229 and Telethon "
-        "1.44 speaks 227."
+        "tlgr does not call the `ephemeral.*` methods that read them yet."
     ),
     columns=("id", "text"),
     example=[{"id": 1, "text": "Welcome!"}],
     example_args="chat welcome list @mygroup",
     covers=("messages-core.chat-welcome-messages",),
     covers_partial=("groups-channels-admin.welcome-messages",),
-    coverage_note="Layer-229 surface; `chat welcome set` owns the writing id.",
-    tags=frozenset({"layer-gap"}),
+    coverage_note="Reserved surface; `chat welcome set` owns the writing id.",
+    tags=frozenset({"not-implemented"}),
 )
 
 
@@ -1005,7 +1002,7 @@ class WelcomeSetReq(Request):
 
 
 async def set_welcome(ctx: OpContext, req: WelcomeSetReq) -> WelcomeResult:
-    """Reserved: `ephemeral.sendMessage(welcome=true)` is layer 229."""
+    """Reserved: `ephemeral.sendMessage(welcome=true)` is not called yet."""
     _layer.welcome_gap("chat welcome set", "ephemeral.sendMessage / ephemeral.editMessage")
     raise AssertionError  # pragma: no cover - welcome_gap always raises
 
@@ -1016,13 +1013,13 @@ SPEC_WELCOME_SET = OperationSpec(
     response=WelcomeResult,
     impl=set_welcome,
     summary="Add or edit a welcome message",
-    description="Registered and refusing with NOT_SUPPORTED (exit 13): layer 229.",
+    description="Registered and refusing with NOT_SUPPORTED (exit 13): not implemented yet.",
     mutating=True,
     columns=("chat_id", "id", "text"),
     example={"chat_id": -1001500, "id": 1, "text": "Welcome!"},
     example_args="chat welcome set @mygroup 'Welcome aboard'",
     covers=("groups-channels-admin.welcome-messages",),
-    tags=frozenset({"layer-gap"}),
+    tags=frozenset({"not-implemented"}),
 )
 
 
@@ -1035,7 +1032,7 @@ class WelcomeDeleteReq(Request):
 
 
 async def delete_welcome(ctx: OpContext, req: WelcomeDeleteReq) -> WelcomeResult:
-    """Reserved: `ephemeral.deleteWelcomeMessage` is layer 229."""
+    """Reserved: `ephemeral.deleteWelcomeMessage` is not called yet."""
     _layer.welcome_gap(
         "chat welcome delete",
         "ephemeral.deleteWelcomeMessage / ephemeral.deleteAllWelcomeMessages",
@@ -1049,13 +1046,13 @@ SPEC_WELCOME_DELETE = OperationSpec(
     response=WelcomeResult,
     impl=delete_welcome,
     summary="Delete one or all welcome messages",
-    description="Registered and refusing with NOT_SUPPORTED (exit 13): layer 229.",
+    description="Registered and refusing with NOT_SUPPORTED (exit 13): not implemented yet.",
     mutating=True,
     destructive=True,
     columns=("chat_id", "deleted"),
     example={"chat_id": -1001500, "deleted": 1},
     example_args="chat welcome delete @mygroup --all --yes",
     covers_partial=("groups-channels-admin.welcome-messages",),
-    coverage_note="Layer-229 surface; `chat welcome set` owns the id.",
-    tags=frozenset({"layer-gap"}),
+    coverage_note="Reserved surface; `chat welcome set` owns the id.",
+    tags=frozenset({"not-implemented"}),
 )

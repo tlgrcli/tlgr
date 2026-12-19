@@ -286,7 +286,7 @@ Full: `gift.craft`, `gifts.craft`
 
 Partial: `gift.craft-candidates`
 
-Listing the eligible ingredients needs `payments.getStarGiftCraftCandidates`, which Telethon 1.44 has no request class for; the flag refuses with exit 13.
+Listing the eligible ingredients needs `payments.getStarGiftCraftCandidates`, which Telethon 1.46 has no request class for; the flag refuses with exit 13.
 
 </details>
 
@@ -538,7 +538,7 @@ Full: `gift.unique-info`, `gifts.unique-info`
 
 Partial: `gift.unique-value`
 
-The gift's own `value_amount`/`value_currency` are reported; the floor price and last sale need `payments.getStarGiftValueInfo`, absent from Telethon 1.44.
+The gift's own `value_amount`/`value_currency` are reported; the floor price and last sale need `payments.getStarGiftValueInfo`, absent from Telethon 1.46.
 
 </details>
 
@@ -603,6 +603,6 @@ Full: `gift.upgrade-preview`
 
 Partial: `gift.upgrade-attributes`
 
-The upgrade preview is the sample the server offers; the exhaustive attribute table needs `payments.getStarGiftAttributes`, absent from Telethon 1.44.
+The upgrade preview is the sample the server offers; the exhaustive attribute table needs `payments.getStarGiftAttributes`, absent from Telethon 1.46.
 
 </details>

@@ -89,7 +89,7 @@ EXIT_CODE_MAP: dict[str, dict[str, Any]] = {
     "NOT_SUPPORTED": {
         "code": EXIT_INDETERMINATE,
         "description": (
-            "tlgr cannot perform this — the API layer or Telethon build lacks it, "
+            "tlgr cannot perform this — tlgr, Telethon or the API layer lacks it, "
             "not a failure of the request"
         ),
     },

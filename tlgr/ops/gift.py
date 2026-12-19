@@ -234,7 +234,7 @@ async def catalog(ctx: OpContext, req: CatalogReq) -> Page[StarGift]:
     Price discovery is free and automatic; *buying* one is not here, like
     every other purchase. `--until` would annotate each row with whether the
     named recipient accepts it, and needs `payments.canSendStarGift`, which
-    Telethon 1.44 has no request class for.
+    Telethon 1.46 has no request class for.
     """
     from telethon.tl.functions import payments as fn
 
@@ -802,7 +802,7 @@ SPEC_CRAFT = OperationSpec(
     covers_partial=("gift.craft-candidates",),
     coverage_note=(
         "Listing the eligible ingredients needs `payments.getStarGiftCraftCandidates`, "
-        "which Telethon 1.44 has no request class for; the flag refuses with exit 13."
+        "which Telethon 1.46 has no request class for; the flag refuses with exit 13."
     ),
 )
 
@@ -1049,7 +1049,7 @@ async def unique_get(ctx: OpContext, req: UniqueGetReq) -> UniqueGift:
     if req.value:
         ctx.warn(
             "the floor price and last sale need payments.getStarGiftValueInfo, which "
-            "Telethon 1.44 has no request class for; the gift's own valuation is reported"
+            "Telethon 1.46 has no request class for; the gift's own valuation is reported"
         )
     return gift
 
@@ -1070,7 +1070,7 @@ SPEC_UNIQUE_GET = OperationSpec(
     coverage_note=(
         "The gift's own `value_amount`/`value_currency` are reported; the floor "
         "price and last sale need `payments.getStarGiftValueInfo`, absent from "
-        "Telethon 1.44."
+        "Telethon 1.46."
     ),
     tags=frozenset({"agent-safe"}),
 )
@@ -1147,7 +1147,7 @@ SPEC_VARIANT_LIST = OperationSpec(
     coverage_note=(
         "The upgrade preview is the sample the server offers; the exhaustive "
         "attribute table needs `payments.getStarGiftAttributes`, absent from "
-        "Telethon 1.44."
+        "Telethon 1.46."
     ),
     tags=frozenset({"agent-safe"}),
 )

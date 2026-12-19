@@ -15,8 +15,8 @@ Two conversions live here because getting either wrong is silent.
   omit is a flag you cleared. Every writer therefore builds the *full* mask
   from a name set rather than patching the request object.
 
-Telethon 1.44 speaks layer 227. Two layer-229 rights (`manage-linked-peers`,
-`manage-welcome-messages`) have no field to set, so they are listed with
+Two rights that belong to surfaces tlgr does not implement yet
+(`manage-linked-peers`, `manage-welcome-messages`) are listed with
 `supported=false` and refused with NOT_SUPPORTED rather than dropped — a
 right that vanishes quietly is a permission bug waiting to happen.
 """
@@ -200,14 +200,13 @@ def parse_names(value: str | None, *, mask: str, field: str = "rights") -> list[
 
 
 def require_supported(names: list[str], *, mask: str) -> None:
-    """Refuse the layer-229 rights this Telethon cannot express (exit 13)."""
+    """Refuse the rights tlgr does not set yet (exit 13)."""
     known = _BY_MASK[mask]
     gaps = [name for name in names if not known[name].supported]
     if gaps:
         raise NotSupportedError(
-            f"{', '.join(gaps)} {'is a' if len(gaps) == 1 else 'are'} layer-229 "
-            f"{'right' if len(gaps) == 1 else 'rights'} and Telethon 1.44 speaks layer 227, "
-            "so tlgr has no field to set. `chat permission list` marks them supported=false"
+            f"tlgr does not set {', '.join(gaps)} yet, and changed nothing. "
+            "`chat permission list` marks such rights supported=false"
         )
 
 

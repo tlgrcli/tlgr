@@ -1182,7 +1182,7 @@ class RequestListReq(Request):
         False
     )
     community: Annotated[
-        bool, opt("--community", help="Target a layer-229 community's peer-link requests.")
+        bool, opt("--community", help="Target a community's link requests (not implemented).")
     ] = False
 
 

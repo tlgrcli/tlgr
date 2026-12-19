@@ -532,8 +532,8 @@ class TestTheGate:
     def test_every_layer_or_method_waiver_names_the_method(self):
         """ "Not supported" without the method name is not a reason."""
         for entry_id, waiver in waivers().ids.items():
-            if waiver.kind in ("layer-gap", "absent-method"):
-                assert "." in waiver.reason, f"{entry_id} does not name a method"
+            if waiver.kind in ("layer-gap", "absent-method", "not-implemented"):
+                assert "`" in waiver.reason, f"{entry_id} does not name a method"
 
     def test_no_waiver_survives_for_an_id_that_is_covered(self, report):
         """A waiver on covered work is a lie the numbers would repeat."""

@@ -255,7 +255,7 @@ Full: `profile.photo-list`, `profile.photos-list-history`
 
 Set my profile photo from a file, a video, an older photo or a custom emoji.
 
-v1's implementation called `client.upload_profile_photo()`, which Telethon 1.44 does not have; this uploads the file and sends raw `photos.uploadProfilePhoto`.
+v1's implementation called `client.upload_profile_photo()`, which Telethon 1.46 does not have; this uploads the file and sends raw `photos.uploadProfilePhoto`.
 
 ```
 tlgr profile photo set [FILE] [OPTIONS]

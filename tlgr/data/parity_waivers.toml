@@ -4,17 +4,20 @@
 # on it, so `tlgr agent parity` could report "uncovered, waived until PR-9"
 # instead of silently shrinking the denominator. Every one of those promises
 # has now been kept, and what is left is a different thing entirely — nine ids
-# that this build genuinely cannot cover, each naming the reason.
+# that this build does not cover, each naming the reason.
 #
 # **There are no blanket waivers.** No domain is waived, and no id is waived
 # because "another PR owns it": that sentence has no meaning once every PR has
-# landed. `kind` names which of the four permanent reasons applies:
+# landed. `kind` names which of the five reasons applies:
 #
 #   layer-gap        the method arrived in an MTProto layer newer than the one
-#                    Telethon 1.44 speaks; the command is registered and exits
-#                    13 (NOT_SUPPORTED) with the method named
-#   absent-method    the method exists in the layer but Telethon 1.44 ships no
-#                    request class for it; the flag that needs it exits 13
+#                    the pinned Telethon speaks; the command is registered and
+#                    exits 13 (NOT_SUPPORTED) with the method named
+#   absent-method    the method exists in the layer but the pinned Telethon
+#                    ships no request class for it; the flag that needs it
+#                    exits 13
+#   not-implemented  Telethon has the method and tlgr does not call it yet; the
+#                    command is registered and exits 13
 #   prohibited       tlgr will not do it (spending money, deanonymising)
 #   not-applicable   there is nothing for a CLI to do
 #
@@ -30,48 +33,54 @@ catalog_version = "2026-09-02"
 final_pr = 12
 
 # ---------------------------------------------------------------------------
-# Layer 229: `ephemeral.*` and the rich-message keyboard.
+# `ephemeral.*`, the rich-message keyboard and the chat-join web view.
 #
-# Telethon 1.44 speaks layer 227 and has no TL classes for these, so tlgr has
-# no request to send. Each command is registered and refuses with exit 13
-# naming the method, because a command that is absent teaches an agent
-# nothing while a command that refuses teaches it exactly what is missing.
+# These were layer gaps while Telethon spoke layer 227. Telethon 1.46 has the
+# request classes, so what is missing is tlgr's side. Each command is
+# registered and refuses with exit 13 naming the method, because a command
+# that is absent teaches an agent nothing while a command that refuses teaches
+# it exactly what is missing.
 # ---------------------------------------------------------------------------
 
 [[id]]
 id = "bots.ephemeral-command-send"
-kind = "layer-gap"
-reason = "`ephemeral.sendMessage` is a layer-229 method; `bot command send --ephemeral` is registered and exits 13."
+kind = "not-implemented"
+reason = "`ephemeral.sendMessage` is not called yet; `bot command send --ephemeral` is registered and exits 13."
 
 [[id]]
 id = "bots.ephemeral-callback-press"
-kind = "layer-gap"
-reason = "`ephemeral.getCallbackAnswer` is a layer-229 method; `bot press --ephemeral` is registered and exits 13."
+kind = "not-implemented"
+reason = "`ephemeral.getCallbackAnswer` is not called yet; `bot press --ephemeral` is registered and exits 13."
 
 [[id]]
 id = "bots.ephemeral-message-send"
-kind = "layer-gap"
-reason = "`ephemeral.sendMessage` is a layer-229 method; the command is registered and exits 13."
+kind = "not-implemented"
+reason = "`ephemeral.sendMessage` is not called yet; the command is registered and exits 13."
 
 [[id]]
 id = "bots.ephemeral-report"
-kind = "layer-gap"
-reason = "`ephemeral.report` is a layer-229 method; the command is registered and exits 13."
+kind = "not-implemented"
+reason = "`ephemeral.report` is not called yet; the command is registered and exits 13."
 
 [[id]]
 id = "bots.welcome-messages-view"
-kind = "layer-gap"
-reason = "`ephemeral.getWelcomeMessages` is a layer-229 method; `chat welcome list` is registered and exits 13."
+kind = "not-implemented"
+reason = "`ephemeral.getWelcomeMessages` is not called yet; `chat welcome list` is registered and exits 13."
 
 [[id]]
 id = "bots.welcome-messages-manage"
-kind = "layer-gap"
-reason = "`ephemeral.sendMessage` / `ephemeral.editMessage` are layer-229 methods; `chat welcome set` is registered and exits 13."
+kind = "not-implemented"
+reason = "`ephemeral.sendMessage` / `ephemeral.editMessage` are not called yet; `chat welcome set` is registered and exits 13."
 
 [[id]]
 id = "bots.rich-message-buttons"
-kind = "layer-gap"
-reason = "The rich-message keyboard constructors arrived in layer 229; tlgr refuses rather than guessing at a constructor id."
+kind = "not-implemented"
+reason = "tlgr does not press `pageBlockButtonRow` buttons yet; `bot press --rich-button` is registered and exits 13."
+
+[[id]]
+id = "bots.chat-join-webview"
+kind = "not-implemented"
+reason = "`messages.requestChatJoinWebView` is not called yet; `webapp open --join-query-id` is registered and exits 13."
 
 # ---------------------------------------------------------------------------
 # Methods this Telethon has no request class for. The layer has them; the
@@ -80,11 +89,6 @@ reason = "The rich-message keyboard constructors arrived in layer 229; tlgr refu
 # ---------------------------------------------------------------------------
 
 [[id]]
-id = "bots.chat-join-webview"
-kind = "absent-method"
-reason = "`messages.requestChatJoinWebView` is absent from Telethon 1.44; `webapp open --join-query-id` is registered and exits 13."
-
-[[id]]
 id = "gift.can-send"
 kind = "absent-method"
-reason = "`payments.canSendStarGift` is absent from Telethon 1.44; `gift catalog --until` is registered and exits 13, and the rest of the catalogue still reads."
+reason = "`payments.canSendStarGift` is absent from Telethon 1.46; `gift catalog --until` is registered and exits 13, and the rest of the catalogue still reads."

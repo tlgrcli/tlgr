@@ -479,7 +479,7 @@ async def send(ctx: OpContext, req: SendReq) -> Message:
     if req.rich_markdown or req.rich_html:
         _send.require_supported(
             "--rich-markdown/--rich-html",
-            "a rich (long-form) body is layer 229 and the pinned Telethon speaks 227",
+            "tlgr does not send rich (long-form) bodies yet",
         )
 
     peer = await _send.resolve(ctx, req.chat)
@@ -755,8 +755,8 @@ SPEC_SEND = OperationSpec(
     ),
     covers_partial=("messages-core.send-rich-message", "richmsg.send"),
     coverage_note=(
-        "A layer-229 rich body is refused with NOT_SUPPORTED: the pinned "
-        "Telethon speaks layer 227 and cannot serialise inputRichMessage*."
+        "A rich (long-form) body is refused with NOT_SUPPORTED: tlgr does "
+        "not build inputRichMessage* yet."
     ),
 )
 
@@ -1286,7 +1286,7 @@ class GetReq(Request):
     format: Annotated[
         str | None, choice("md", "html", "text", "json", help="Render the text with its entities.")
     ] = None
-    rich: Annotated[bool, opt("--rich", help="Fetch the layer-229 rich body.")] = False
+    rich: Annotated[bool, opt("--rich", help="Fetch the rich body (not implemented).")] = False
     vcard_out: Annotated[
         str | None,
         opt("--vcard-out", metavar="PATH", kind="path", help="Write an attached contact card."),
@@ -1302,9 +1302,7 @@ async def get(ctx: OpContext, req: GetReq) -> Message:
     client = _client(ctx)
 
     if req.rich:
-        _send.require_supported(
-            "--rich", "messages.getRichMessage needs layer 229 and the pinned Telethon is 227"
-        )
+        _send.require_supported("--rich", "tlgr does not call messages.getRichMessage yet")
 
     if req.scheduled:
         found = await _scheduled(ctx, peer, chat_id=chat_id, ids=[req.msg_id])
@@ -1430,7 +1428,7 @@ SPEC_GET = OperationSpec(
         "messages-core.thread-view-original-post",
     ),
     covers_partial=("bots.rich-message-view", "richmsg.get"),
-    coverage_note="--rich is refused with NOT_SUPPORTED until Telethon carries layer 229.",
+    coverage_note="--rich is refused with NOT_SUPPORTED until tlgr reads rich bodies.",
 )
 
 
@@ -1665,7 +1663,7 @@ async def edit(ctx: OpContext, req: EditReq) -> EditResult:
     if req.rich_markdown or req.toggle_task is not None:
         _send.require_supported(
             "--rich-markdown/--toggle-task",
-            "editing a layer-229 rich body needs an API layer the pinned Telethon lacks",
+            "tlgr does not edit rich (long-form) bodies yet",
         )
 
     peer = await _send.resolve(ctx, req.chat)
@@ -1759,7 +1757,7 @@ SPEC_EDIT = OperationSpec(
         "messages-core.scheduled-reschedule",
     ),
     covers_partial=("richmsg.tasks",),
-    coverage_note="Checklist tasks live in a layer-229 rich body; --toggle-task is refused.",
+    coverage_note="Checklist tasks live in a rich body; --toggle-task is refused.",
 )
 
 
@@ -1795,9 +1793,7 @@ async def delete(ctx: OpContext, req: DeleteReq) -> DeleteResult:
     from telethon.tl.functions import channels as ch
 
     if req.revert:
-        _send.require_supported(
-            "--revert", "ephemeral.revertMessage is layer 229 and absent from Telethon 1.44"
-        )
+        _send.require_supported("--revert", "ephemeral.revertMessage is absent from Telethon 1.46")
 
     peer = await _send.resolve(ctx, req.chat)
     chat_id = _send.peer_id_of(peer)
@@ -1882,7 +1878,7 @@ SPEC_DELETE = OperationSpec(
         "messages-core.scheduled-delete",
     ),
     covers_partial=("messages-core.ephemeral-messages",),
-    coverage_note="--revert needs layer 229's ephemeral.* namespace and is refused.",
+    coverage_note="--revert needs ephemeral.revertMessage, absent from Telethon 1.46, and is refused.",
 )
 
 
@@ -2694,7 +2690,7 @@ class TranslateReq(Request):
         str | None, opt("--lang", "--to", metavar="CODE", help="Target language code.")
     ] = None
     text: Annotated[str | None, opt("--text", help="Translate this text instead.")] = None
-    rich: Annotated[bool, opt("--rich", help="Translate a layer-229 rich body.")] = False
+    rich: Annotated[bool, opt("--rich", help="Translate a rich body (not implemented).")] = False
 
 
 async def translate(ctx: OpContext, req: TranslateReq) -> Page[Translation]:
@@ -2703,9 +2699,7 @@ async def translate(ctx: OpContext, req: TranslateReq) -> Page[Translation]:
     from telethon.tl.functions import messages as fn
 
     if req.rich:
-        _send.require_supported(
-            "--rich", "messages.translateRichMessage is layer 229 and absent from Telethon 1.44"
-        )
+        _send.require_supported("--rich", "tlgr does not call messages.translateRichMessage yet")
     if not req.lang:
         raise UsageError("--lang is required (a two-letter language code)", field="lang")
 
@@ -2750,7 +2744,7 @@ SPEC_TRANSLATE = OperationSpec(
     example_args="message translate @alice 12345 --lang en",
     covers=("dialogs.translate-messages", "messages-core.translate-message"),
     covers_partial=("bots.rich-message-translate", "richmsg.translate"),
-    coverage_note="Rich-body translation is layer 229 and refused with NOT_SUPPORTED.",
+    coverage_note="Rich-body translation is not implemented and refused with NOT_SUPPORTED.",
 )
 
 
@@ -2893,7 +2887,7 @@ async def compose(ctx: OpContext, req: ComposeReq) -> ComposeResult:
 
     if req.rich:
         _send.require_supported(
-            "--rich", "messages.composeRichMessageWithAI is layer 229 and absent from Telethon 1.44"
+            "--rich", "tlgr does not call messages.composeRichMessageWithAI yet"
         )
     text, entities = _send.body(req.text, parse="none", stdin=req.stdin)
     if not text:
@@ -2943,7 +2937,7 @@ SPEC_COMPOSE = OperationSpec(
         "messages-core.format-diff-entities",
     ),
     covers_partial=("richmsg.compose-ai",),
-    coverage_note="Composing a rich body needs layer 229 and is refused with NOT_SUPPORTED.",
+    coverage_note="Composing a rich body is not implemented and refused with NOT_SUPPORTED.",
 )
 
 
@@ -3858,7 +3852,7 @@ async def game_get(ctx: OpContext, req: GameGetReq) -> GameInfo:
     if req.url:
         _send.require_supported(
             "--url",
-            "messages.getGameUrl is a bot-only method and is not in Telethon 1.44; "
+            "messages.getGameUrl is a bot-only method and is not in Telethon 1.46; "
             "a user account cannot mint a game URL",
         )
     peer = await _send.resolve(ctx, req.chat)

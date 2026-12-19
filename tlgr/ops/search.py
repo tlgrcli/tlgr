@@ -131,7 +131,12 @@ class GlobalReq(Request):
     ] = None
     community: Annotated[
         PeerRef | None,
-        opt("--community", metavar="CHAT", kind="peer", help="Scope to one community (layer 229)."),
+        opt(
+            "--community",
+            metavar="CHAT",
+            kind="peer",
+            help="Scope to one community (not implemented).",
+        ),
     ] = None
     folder: Annotated[int | None, opt("--folder", metavar="ID", help="Scope to a chat folder.")] = (
         None
@@ -161,8 +166,7 @@ async def search_global(ctx: OpContext, req: GlobalReq) -> Page[Message]:
     limit, state = window(ctx, "search.global", PageKind.RATE)
     if req.community is not None:
         raise NotSupportedError(
-            "--community is a layer-229 flag on messages.searchGlobal and the pinned "
-            "Telethon speaks 227; search inside the community's chats instead"
+            "tlgr does not search a community yet; search inside its chats instead"
         )
 
     if req.sent_media:
@@ -231,8 +235,8 @@ SPEC_GLOBAL = OperationSpec(
         "messages-core.search-sent-media",
     ),
     coverage_note=(
-        "`--community` (layer 229) is refused with NOT_SUPPORTED; every other "
-        "scope — users / groups / broadcasts / folder — works on layer 227."
+        "`--community` is refused with NOT_SUPPORTED; every other scope — "
+        "users / groups / broadcasts / folder — works."
     ),
 )
 

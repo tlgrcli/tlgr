@@ -544,8 +544,8 @@ tlgr chat admin-log report <chat> <msg_id>                          # anti-spam 
 ```
 
 `chat permission list` is the single source of truth for right names.
-`manage-linked-peers` and `manage-welcome-messages` are layer-229 flags
-Telethon 1.44 cannot express: they are listed with `"supported": false` and
+`manage-linked-peers` and `manage-welcome-messages` are not implemented
+yet: they are listed with `"supported": false` and
 asking for one exits 13 rather than granting less than you asked for.
 
 Invites, join requests and topics:
@@ -617,10 +617,9 @@ chart spec — tlgr never redraws them. Revenue is read-only: withdrawing money
 needs your 2FA password and belongs in an official client.
 
 Seven commands are registered and refuse with `NOT_SUPPORTED` (exit 13):
-`chat community create|list|set|ban` and `chat welcome list|set|delete` need
-MTProto layer 229 and Telethon 1.44 speaks 227, so there is no request to
-send. The command shapes are settled and will start working with the layer
-uplift.
+`chat community create|list|set|ban` and `chat welcome list|set|delete` are
+not implemented yet. Their command shapes are settled and will not change when
+they start working.
 
 ### Folders
 
@@ -1155,8 +1154,8 @@ The bot-only half of the surface — `bot answer`, `bot command set`,
 `bot menu set`, `bot api send`, `inline edit`, `payment invoice export` —
 needs an account added from a bot token and exits **4** on a user session.
 Five commands (`bot ephemeral send|delete`, `bot welcome list|set|delete`) are
-registered and exit **13** with `NOT_SUPPORTED`: their methods need API layer
-229, which this build does not speak. That is deliberately different from "no
+registered and exit **13** with `NOT_SUPPORTED`: tlgr does not implement them
+yet. That is deliberately different from "no
 such command".
 
 ### Agent Helpers
@@ -1164,10 +1163,10 @@ such command".
 ```
 tlgr agent whoami
 → {"output_schema_version": 2, "account": "main", "user_id": 123,
-   "daemon_running": true, "daemon_healthy": true, "layer": 227, ...}
+   "daemon_running": true, "daemon_healthy": true, "layer": 233, ...}
 
 tlgr agent capabilities [--section protocol|policy|gates|events|limits]
-→ {"layer": 227, "event_types": 114, "unsupported_constructors": [...],
+→ {"layer": 233, "event_types": 119, "unsupported_constructors": [],
    "prohibited": [{"action": "...", "reason": "..."}],
    "premium_gated": [...], "bot_only": [...], "admin_only": [...]}
 
@@ -1212,7 +1211,7 @@ tlgr daemon stop [--grace 10s]
 tlgr daemon restart
 tlgr daemon status [--check]
 → {"running": true, "ready": true, "healthy": true, "pid": 12345,
-   "uptime_seconds": 3600, "version": "2.0.0", "protocol": 2, "layer": 227,
+   "uptime_seconds": 3600, "version": "2.0.0", "protocol": 2, "layer": 233,
    "accounts": [{"alias": "main", "state": "online", "pts": 91824,
                  "behind_seconds": 0, "reconnects": 0}],
    "connections": {"main": true}, "disconnected": []}
@@ -1271,7 +1270,7 @@ second client on one auth key as a compromised session and revokes it.
 
 ```
 tlgr events list [--group message|read|presence|...] [--available] [--raw]
-→ Page[EventType] — 114 types, every Update* constructor accounted for
+→ Page[EventType] — 119 types, every Update* constructor accounted for
 
 tlgr events get message_new [--json-schema]
 → {"type": "message_new", "group": "message", "box": "pts",
@@ -1304,7 +1303,7 @@ access hash in the session is *skipped* by catch-up — Telethon will not call
 ```
 tlgr net status [--no-ping]
 → {"connected": true, "phase": "online", "dc_id": 4, "transport": "...",
-   "ping_ms": 41.2, "layer": 227, "time_offset_seconds": 0}
+   "ping_ms": 41.2, "layer": 233, "time_offset_seconds": 0}
 
 tlgr net ping [--probes 3] [--via nearest-dc|get-state]
 tlgr net dc list [--ipv6] [--media-only] [--cdn] [--test]

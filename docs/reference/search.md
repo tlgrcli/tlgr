@@ -29,7 +29,7 @@ tlgr search global [QUERY] [OPTIONS]
 | Flag | Type | Default | Meaning |
 |---|---|---|---|
 | `--archived` | flag |  | Search the archive folder. |
-| `--community` | chat |  | Scope to one community (layer 229). |
+| `--community` | chat |  | Scope to one community (not implemented). |
 | `--folder` | int |  | Scope to a chat folder. |
 | `--missed` | flag |  | With --type call: only missed calls. |
 | `--only` | user|group|channel |  | Scope to one kind of chat. |
@@ -50,7 +50,7 @@ $ tlgr search global 'release notes' --json
 
 Full: `messages-core.search-calls-log`, `messages-core.search-global`, `messages-core.search-global-media-tabs`, `messages-core.search-global-scope`, `messages-core.search-sent-media`
 
-`--community` (layer 229) is refused with NOT_SUPPORTED; every other scope — users / groups / broadcasts / folder — works on layer 227.
+`--community` is refused with NOT_SUPPORTED; every other scope — users / groups / broadcasts / folder — works.
 
 </details>
 

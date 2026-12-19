@@ -615,7 +615,7 @@ def _limits(config: dict[str, Any], *, premium: bool) -> StoryLimits:
     return limits
 
 
-#: The RPC errors `stories.canSendStory` answers a refusal with. Layer 227
+#: The RPC errors `stories.canSendStory` answers a refusal with. The schema
 #: has no `canSendStoryResult*` union — the server raises — so the reason is
 #: read off the error rather than off a result type.
 _CANNOT: tuple[str, ...] = (
@@ -2869,7 +2869,7 @@ class LiveGetReq(Request):
 async def live_get(ctx: OpContext, req: LiveGetReq) -> LiveStory:
     """What is known about a peer's live story.
 
-    Telethon 1.44 speaks layer 227, whose `storyItem` carries no group-call
+    The `storyItem` Telethon 1.46 knows (layer 233) carries no group-call
     reference, so the viewer count, publisher and stream settings a live story
     keeps on its call are not reachable from here — the story id, its dates
     and the live flag are. `vc` (PR-11) owns the call surface; this reports
@@ -2887,7 +2887,7 @@ async def live_get(ctx: OpContext, req: LiveGetReq) -> LiveStory:
         raise NotFoundError("that peer has no live story right now")
     item = live[0]
     ctx.warn(
-        "the pinned Telethon (layer 227) attaches no group call to a story, so the "
+        "the pinned Telethon attaches no group call to a story, so the "
         "viewer count, publisher and stream settings are not reported"
     )
     return LiveStory(
@@ -2905,7 +2905,7 @@ SPEC_LIVE_GET = OperationSpec(
     impl=live_get,
     summary="Info about a peer's live story",
     description=(
-        "Layer 227 exposes the live story itself but not its group call, so "
+        "The schema exposes the live story itself but not its group call, so "
         "the call-side fields stay null and a warning says why."
     ),
     columns=("story_id", "peer", "live"),
@@ -2914,7 +2914,7 @@ SPEC_LIVE_GET = OperationSpec(
     covers_partial=("livestory.streamer-info", "stories.live-join"),
     coverage_note=(
         "The live story is reported; its group call is not reachable from "
-        "layer 227's storyItem, and joining a broadcast needs a media engine "
+        "storyItem, and joining a broadcast needs a media engine "
         "tlgr does not have."
     ),
 )

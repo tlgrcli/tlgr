@@ -158,7 +158,7 @@ Full: `attach.open-mini-app`, `bots.attach-menu-deeplinks`, `bots.attach-webapp-
 
 Partial: `bots.direct-link-app-open`, `bots.inline-switch-webview`, `bots.webapp-write-access`
 
-The app's manifest is `webapp get`; the attachment-menu install is `bot attach toggle`. The guard-bot chat-join view needs layer 229 and exits 13.
+The app's manifest is `webapp get`; the attachment-menu install is `bot attach toggle`. The guard-bot chat-join view is not implemented and exits 13.
 
 </details>
 

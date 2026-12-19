@@ -259,7 +259,7 @@ class CreateReq(_send.SendOptions, kw_only=True):
         list[str], arg(2, metavar="OPTION", variadic=True, help="Answers, in order.")
     ] = []
     description: Annotated[
-        str | None, opt("--description", metavar="TEXT", help="Poll description (layer 229).")
+        str | None, opt("--description", metavar="TEXT", help="Poll description (not supported).")
     ] = None
     multiple: Annotated[bool, opt("--multiple", help="Allow multiple answers.")] = False
     public_voters: Annotated[bool, opt("--public-voters", help="Everyone can see who voted.")] = (
@@ -321,7 +321,7 @@ async def build_media(ctx: OpContext, req: CreateReq) -> Any:
 
     if req.description is not None:
         raise NotSupportedError(
-            "--description is a layer-229 poll field and the pinned Telethon speaks 227; "
+            "--description has no field in Telethon 1.46's poll; "
             "post the description as the message text instead"
         )
     if req.quiz and req.multiple:
@@ -379,7 +379,7 @@ async def build_media(ctx: OpContext, req: CreateReq) -> Any:
     )
     return types.InputMediaPoll(
         poll=poll,
-        # Layer 227 spells `correct_answers` as a vector of *indices*: an
+        # The schema spells `correct_answers` as a vector of *indices*: an
         # `inputPollAnswer` carries no option bytes at creation time, because
         # the server is the one that assigns them.
         correct_answers=[req.correct] if req.correct is not None else None,
@@ -493,7 +493,7 @@ SPEC_CREATE = OperationSpec(
         "poll.subscribers-only",
     ),
     coverage_note=(
-        "`--description` (layer 229) is refused with NOT_SUPPORTED: the "
+        "`--description` is refused with NOT_SUPPORTED: the "
         "pinned Telethon's `poll` constructor has no such field."
     ),
 )

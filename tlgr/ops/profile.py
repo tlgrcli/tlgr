@@ -11,7 +11,7 @@ Three things here are corrections rather than features.
   full user is where the bio, the birthday, the personal channel, the gift
   counters and the Star rating live, and one command answers with all of it.
 * **`profile photo set` uploads the file itself.** v1 called
-  `client.upload_profile_photo()`, which does not exist in Telethon 1.44, so
+  `client.upload_profile_photo()`, which does not exist in Telethon 1.46, so
   the command could never have worked at all. The real path is `upload_file`
   followed by raw `photos.uploadProfilePhoto`.
 * **`profile update` is one command over three RPCs.** The GUI shows one Edit
@@ -732,7 +732,7 @@ SPEC_PHOTO_SET = OperationSpec(
     summary="Set my profile photo from a file, a video, an older photo or a custom emoji",
     description=(
         "v1's implementation called `client.upload_profile_photo()`, which "
-        "Telethon 1.44 does not have; this uploads the file and sends raw "
+        "Telethon 1.46 does not have; this uploads the file and sends raw "
         "`photos.uploadProfilePhoto`."
     ),
     mutating=True,

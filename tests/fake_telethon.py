@@ -4504,6 +4504,7 @@ class FakeTelegramClient:
         if entity is not None:
             entity.forum = request.enabled
             entity.forum_tabs = request.tabs
+            entity.forum_sidebar = request.sidebar
         return self._updates()
 
     def _raw_ToggleSignaturesRequest(self, request: Any) -> types.Updates:
@@ -6396,11 +6397,11 @@ class FakeTelegramClient:
         return types.Updates(updates=[], users=[], chats=[], date=None, seq=0)
 
     def _raw_GetRequestedWebViewButtonRequest(self, request: Any) -> Any:
-        return types.KeyboardButtonRequestPeer(
+        return types.KeyboardButton(
             text="Pick a chat",
-            button_id=7,
-            peer_type=types.RequestPeerTypeUser(),
-            max_quantity=1,
+            type=types.ButtonTypeRequestPeer(
+                button_id=7, peer_type=types.RequestPeerTypeUser(), max_quantity=1
+            ),
         )
 
     # -- bot-side plumbing -------------------------------------------------

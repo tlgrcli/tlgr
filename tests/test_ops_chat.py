@@ -1190,3 +1190,35 @@ class TestLegacyCompatibility:
     async def test_typing_still_answers_with_typing(self, live_daemon, client, in_thread, peers):
         out = await result(client, in_thread, "chat.typing", {"chat": "@alice", "duration": 0})
         assert out["typing"] is True and out["chat_id"] == ALICE
+
+
+class TestCommunityRows:
+    async def test_a_community_row_neither_shows_nor_ends_the_walk(
+        self, live_daemon, client, in_thread, world
+    ):
+        """Dropping a row must not make a full page look like the last one."""
+        from fake_telethon import make_user
+        from telethon.tl import types
+
+        for user_id in range(9001, 9151):
+            world.add_user(make_user(user_id, username=f"u{user_id}"))
+            world.add_message(user_id, "hi", message_id=user_id, sender_id=user_id)
+            world.dialog(user_id).top_message = user_id
+        real = live_daemon.get_client("work").client._raw_GetDialogsRequest
+
+        def with_a_community(request):
+            reply = real(request)
+            if not request.offset_id:
+                reply.dialogs = [
+                    types.DialogCommunity(
+                        community_id=55, notify_settings=types.PeerNotifySettings()
+                    ),
+                    *reply.dialogs[:-1],
+                ]
+            return reply
+
+        world.raw["GetDialogsRequest"] = with_a_community
+        rows = await in_thread(client.op, "chat.list", {}, account="work", fetch_all=True)
+        ids = {row["chat"]["id"] for row in rows["result"]}
+        assert set(range(9001, 9151)) <= ids
+        assert all(row["chat"].get("title") for row in rows["result"])

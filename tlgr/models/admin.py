@@ -436,6 +436,7 @@ class SettingsView(Model):
     signature_profiles: bool | None = None
     forum: bool | None = None
     forum_tabs: str | None = None
+    forum_sidebar: bool | None = None
     view_as: str | None = None
     autotranslate: bool | None = None
     ads: bool | None = None
@@ -584,7 +585,7 @@ class DirectBanResult(Model):
 
 
 class CommunityRow(Model):
-    """A layer-229 community. Reserved until Telethon speaks the layer."""
+    """A community. Reserved until tlgr implements them."""
 
     id: int
     title: str = ""

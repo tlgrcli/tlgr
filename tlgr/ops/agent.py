@@ -408,7 +408,7 @@ async def whoami(ctx: OpContext, req: WhoAmIReq) -> WhoAmI:
     make the question unanswerable.
 
     `layer` is reported because it is the honest bound on everything else: a
-    build on Telethon's layer 227 meets constructors from layer 229 in the
+    build on one Telethon layer meets constructors from a newer one in the
     wild and cannot parse them, and an agent that knows the number can predict
     which features will be missing instead of discovering them one failure at
     a time.
@@ -722,7 +722,7 @@ async def capabilities(ctx: OpContext, req: CapabilitiesReq) -> Capabilities:
         telethon_version=_telethon_version(),
         tlgr_version=__version__,
         event_types=len(eventtypes.TYPES),
-        unsupported_constructors=sorted(eventtypes.NEWER_THAN_LAYER_227),
+        unsupported_constructors=sorted(eventtypes.NEWER_THAN_TELETHON),
         operations=len(REGISTRY),
         secret_chats=(
             "envelope only: Telethon implements no MTProto 2.0 end-to-end layer, so tlgr "

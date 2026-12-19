@@ -122,8 +122,8 @@ edit nobody will remember making, and it fails loudly when the branch has
 drifted instead of quietly resolving it.
 
 Reinstall **only when the dependencies changed** — the code itself is already
-live through the link. 2.0.0 is such a release: it adds `msgspec` and pins
-`telethon~=1.44.0`, and neither of those reaches the pipx venv from a `git
+live through the link. 2.0.0 was such a release (it added `msgspec`), and so is the one that moves
+`telethon~=1.44.0` to `telethon~=1.46.0`: neither of those reaches the pipx venv from a `git
 checkout`. Install them into it:
 
 ```bash

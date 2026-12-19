@@ -17,10 +17,10 @@ Two rules make the table worth trusting, and both are asserted by
   forever. An update whose meaning we have not worked out is `INTERNAL`, not
   a type called `unknown`.
 
-The table is written against Telethon 1.44 (layer 227). Constructors Telegram
-has added since carry `since_layer=229` and `available=False`: they are listed
-so that `tlgr events list` can say "this exists and this build cannot parse
-it", which is a far more useful answer than their absence.
+The table is written against Telethon 1.46 (layer 233). A constructor Telegram
+adds later goes into `NEWER_THAN_TELETHON`, and its type carries `since_layer`
+and `available=False`, so that `tlgr events list` can say "this exists and this
+build cannot parse it", which is a far more useful answer than its absence.
 """
 
 from __future__ import annotations
@@ -77,7 +77,7 @@ class EventTypeSpec:
     #: none. A consumer that wants gap-free delivery needs to know.
     box: str = "none"
     bot_only: bool = False
-    #: 0 when Telethon 1.44 can parse every source constructor.
+    #: 0 when the pinned Telethon can parse every source constructor.
     since_layer: int = 0
     telethon: str = "raw"
     #: Set on the handful of types no constructor produces on its own: they
@@ -215,11 +215,26 @@ _TYPES: tuple[EventTypeSpec, ...] = (
         "message",
         "A voice or video note transcription finished",
         payload={
-            "msg_id": "int",
+            "msg_id": "int | absent when a file was transcribed, not a message",
             "transcription_id": "int",
             "text": "str",
             "pending": "bool",
         },
+    ),
+    _t(
+        # Not message_new/edited/deleted: an ephemeral id is numbered on its own,
+        # so a consumer treating it as a message id would act on another message.
+        "message_ephemeral",
+        "message",
+        "A message only this account can see was sent, edited or deleted",
+        payload=dict(_RAW_PAYLOAD),
+    ),
+    _t(
+        "message_widget",
+        "message",
+        "The data behind a widget message changed",
+        payload=dict(_RAW_PAYLOAD),
+        box="pts",
     ),
     _t(
         "message_webpage",
@@ -479,6 +494,12 @@ _TYPES: tuple[EventTypeSpec, ...] = (
         payload={"saved_peer_id": "object | null"},
     ),
     _t(
+        "dialog_forum_edited",
+        "dialog",
+        "A forum topic was renamed, closed, reopened or hidden",
+        payload=dict(_RAW_PAYLOAD),
+    ),
+    _t(
         "dialog_forum_pinned",
         "dialog",
         "Forum topics were pinned or reordered",
@@ -703,12 +724,18 @@ _TYPES: tuple[EventTypeSpec, ...] = (
         payload=dict(_RAW_PAYLOAD),
     ),
     _t(
+        "bot_widget_query",
+        "bot",
+        "Somebody used a widget this bot sent",
+        payload=dict(_RAW_PAYLOAD),
+        bot_only=True,
+    ),
+    _t(
         "bot_stars_subscription",
         "bot",
         "A Stars subscription to this bot changed",
         payload=dict(_RAW_PAYLOAD),
         bot_only=True,
-        since_layer=229,
     ),
     _t(
         "bot_ephemeral_callback",
@@ -716,7 +743,6 @@ _TYPES: tuple[EventTypeSpec, ...] = (
         "A callback button on an ephemeral message was pressed",
         payload=dict(_RAW_PAYLOAD),
         bot_only=True,
-        since_layer=229,
     ),
     # -- stars ------------------------------------------------------------
     _t(
@@ -766,6 +792,12 @@ _TYPES: tuple[EventTypeSpec, ...] = (
         box="qts",
     ),
     # -- account ----------------------------------------------------------
+    _t(
+        "account_wallet",
+        "account",
+        "The Telegram Wallet's balance, a transfer or a connected app changed",
+        payload=dict(_RAW_PAYLOAD),
+    ),
     _t(
         "account_privacy",
         "account",
@@ -899,6 +931,11 @@ CONSTRUCTORS: dict[str, str] = {
     "UpdateMessageReactions": "message_reactions",
     "UpdateMessageExtendedMedia": "message_extended_media",
     "UpdateTranscribedAudio": "message_transcribed",
+    "UpdateTranscribedAudioFile": "message_transcribed",
+    "UpdateNewEphemeralMessage": "message_ephemeral",
+    "UpdateEditEphemeralMessage": "message_ephemeral",
+    "UpdateDeleteEphemeralMessages": "message_ephemeral",
+    "UpdateMessageWidgetData": "message_widget",
     "UpdateWebPage": "message_webpage",
     "UpdateChannelWebPage": "message_webpage",
     "UpdateNewScheduledMessage": "message_scheduled_new",
@@ -960,6 +997,7 @@ CONSTRUCTORS: dict[str, str] = {
     "UpdateSavedDialogPinned": "dialog_saved_pinned",
     "UpdatePinnedSavedDialogs": "dialog_saved_pinned",
     "UpdateSavedReactionTags": "dialog_saved_tags",
+    "UpdateEditForumTopic": "dialog_forum_edited",
     "UpdatePinnedForumTopic": "dialog_forum_pinned",
     "UpdatePinnedForumTopics": "dialog_forum_pinned",
     "UpdateChannelViewForumAsMessages": "dialog_forum_view",
@@ -1026,6 +1064,16 @@ CONSTRUCTORS: dict[str, str] = {
     "UpdateWebViewResultSent": "bot_webview_result",
     "UpdateJoinChatWebViewDecision": "bot_webview_join_decision",
     # stars
+    "UpdateBotStarsSubscription": "bot_stars_subscription",
+    "UpdateEphemeralBotCallbackQuery": "bot_ephemeral_callback",
+    "UpdateBotWidgetQuery": "bot_widget_query",
+    "UpdateBotWidgetCopyQuery": "bot_widget_query",
+    "UpdateInlineBotWidgetQuery": "bot_widget_query",
+    "UpdateSentWalletTransaction": "account_wallet",
+    "UpdateWalletGaslessInfo": "account_wallet",
+    "UpdateWalletState": "account_wallet",
+    "UpdateWalletTonConnectPendingDisconnect": "account_wallet",
+    "UpdateWalletTonConnectSession": "account_wallet",
     "UpdateStarsBalance": "stars_balance",
     "UpdateStarsRevenueStatus": "stars_revenue",
     "UpdateStarGiftAuctionState": "stars_gift_auction",
@@ -1069,16 +1117,11 @@ INTERNAL: dict[str, str] = {
     ),
 }
 
-#: Constructors Telegram ships that Telethon 1.44 (layer 227) cannot parse.
-#: Listed so `events list` can say "exists, unavailable here" rather than
-#: leaving a silent hole; a raw handler sees only an unknown constructor id.
-NEWER_THAN_LAYER_227: dict[str, str] = {
-    "UpdateNewEphemeralMessage": "message_new",
-    "UpdateEditEphemeralMessage": "message_edited",
-    "UpdateDeleteEphemeralMessages": "message_deleted",
-    "UpdateBotStarsSubscription": "bot_stars_subscription",
-    "UpdateBotEphemeralCallbackQuery": "bot_ephemeral_callback",
-}
+#: Constructors Telegram ships that the pinned Telethon cannot parse, and the
+#: type each will produce. Listed so `events list` can say "exists, unavailable
+#: here" rather than leaving a silent hole; a raw handler sees only an unknown
+#: constructor id. Empty while Telethon is level with what tlgr knows of.
+NEWER_THAN_TELETHON: dict[str, str] = {}
 
 #: Names a consumer may still be using, and what they mean now. v1's `watch`
 #: and `jobs.yaml` spelled the message events differently, and the foundation
@@ -1104,7 +1147,7 @@ def type_for_constructor(name: str) -> str | None:
     found = CONSTRUCTORS.get(name)
     if found is not None:
         return found
-    return NEWER_THAN_LAYER_227.get(name)
+    return NEWER_THAN_TELETHON.get(name)
 
 
 def constructors_for(event_type: str) -> tuple[str, ...]:
@@ -1112,7 +1155,7 @@ def constructors_for(event_type: str) -> tuple[str, ...]:
     return tuple(
         sorted(
             name
-            for mapping in (CONSTRUCTORS, NEWER_THAN_LAYER_227)
+            for mapping in (CONSTRUCTORS, NEWER_THAN_TELETHON)
             for name, mapped in mapping.items()
             if mapped == event_type
         )

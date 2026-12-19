@@ -115,6 +115,7 @@ def build_client(session_path: Path, options: ClientOptions) -> Any:
     """
     from telethon import TelegramClient
 
+    compat.patch_community_dialogs()
     kwargs: dict[str, Any] = {
         "catch_up": True,
         "sequential_updates": True,

@@ -240,6 +240,19 @@ async def _read_filter(ctx: OpContext, name: str | None) -> Any:
     return await find_filter(ctx, name)
 
 
+def _chat_rows(result: Any) -> list[Any]:
+    """The rows of a `getDialogs` reply that are chats.
+
+    A `dialogCommunity` row holds a community's notification settings and has
+    no messages, so it is not one.
+    """
+    return [
+        row
+        for row in (getattr(result, "dialogs", None) or [])
+        if hasattr(row, "peer") and type(row).__name__ != "DialogCommunity"
+    ]
+
+
 def _entity_map(result: Any) -> dict[int, Any]:
     """`{marked id: entity}` for the chats and users a reply carried."""
     from telethon import utils
@@ -333,14 +346,16 @@ async def fetch_dialogs(
     offset_date: Any = None,
     offset_id: int = 0,
     offset_peer: Any = None,
-) -> tuple[list[Dialog], list[Any], dict[int, Any]]:
-    """One page of `messages.getDialogs`, as models, raw rows and entities.
+) -> tuple[list[Dialog], list[Any], dict[int, Any], bool]:
+    """One page of `messages.getDialogs`: models, raw rows, entities, was it full.
 
     Raw rows come back too because the cursor is built from the *last row's*
     peer, and rebuilding an `InputPeer` from a marked id would be a second
     resolution of something the server just sent. The entity map comes with
     them because a dialog row's `peer` carries only ids, and the cursor needs
-    the peer's ACCESS HASH — see `_offset_peer`.
+    the peer's ACCESS HASH — see `_offset_peer`. "Full" counts the rows the
+    server sent, because a community row is dropped here and a page one chat
+    short of its limit is not the last page.
     """
     from telethon.tl import types
     from telethon.tl.functions import messages as fn
@@ -357,11 +372,12 @@ async def fetch_dialogs(
     )
     entities = _entity_map(result)
     messages = _top_messages(result)
-    rows = [row for row in (getattr(result, "dialogs", None) or []) if hasattr(row, "peer")]
+    rows = _chat_rows(result)
     # The cursor needs the last row's peer WITH its access hash, and the only
     # place that hash exists is the entity list this same reply carried — so
     # hand it back with the rows rather than letting the caller invent one.
-    return [_dialog_model(row, entities, messages) for row in rows], rows, entities
+    full = len(getattr(result, "dialogs", None) or []) >= limit
+    return [_dialog_model(row, entities, messages) for row in rows], rows, entities, full
 
 
 async def _all_dialogs(ctx: OpContext, *, folder_id: int | None, cap: int = 2000) -> list[Dialog]:
@@ -377,7 +393,7 @@ async def _all_dialogs(ctx: OpContext, *, folder_id: int | None, cap: int = 2000
     offset_peer: Any = None
     seen: set[int] = set()
     while len(out) < cap:
-        page, rows, entities = await fetch_dialogs(
+        page, rows, entities, full = await fetch_dialogs(
             ctx,
             folder_id=folder_id,
             limit=100,
@@ -388,7 +404,7 @@ async def _all_dialogs(ctx: OpContext, *, folder_id: int | None, cap: int = 2000
         fresh = [d for d in page if d.chat.id not in seen]
         out.extend(fresh)
         seen.update(d.chat.id for d in page)
-        if len(page) < 100 or not fresh:
+        if not full or not fresh:
             break
         # The cursor is (date, id, peer) of ONE row and the three must describe
         # the same dialog. Anchor on the last row whose top message came with
@@ -680,7 +696,7 @@ async def list_chats(ctx: OpContext, req: ListReq) -> Page[Dialog]:
             for dialog in items:
                 dialog.folders = [member_of]
     else:
-        items, rows, entities = await fetch_dialogs(
+        items, rows, entities, _ = await fetch_dialogs(
             ctx,
             folder_id=folder_id,
             limit=limit,
@@ -808,11 +824,7 @@ async def _pinned_dialogs(ctx: OpContext, req: ListReq) -> Page[Dialog]:
     result = await _client(ctx)(fn.GetPinnedDialogsRequest(folder_id=folder_id))
     entities = _entity_map(result)
     messages = _top_messages(result)
-    items = [
-        _dialog_model(row, entities, messages)
-        for row in (getattr(result, "dialogs", None) or [])
-        if hasattr(row, "peer")
-    ]
+    items = [_dialog_model(row, entities, messages) for row in _chat_rows(result)]
     for order, dialog in enumerate(items):
         dialog.pinned = True
         dialog.pinned_order = order

@@ -40,9 +40,11 @@ from tlgr.ops._spec import OpContext
 __all__ = [
     "ADMIN_RIGHTS",
     "BUTTON_TYPES",
-    "LAYER_229",
+    "NOT_IMPLEMENTED",
     "admin_rights",
     "bot_peer",
+    "button_field",
+    "button_kind",
     "client",
     "command_scope",
     "data_json",
@@ -61,16 +63,15 @@ __all__ = [
     "unsupported",
 ]
 
-#: The one sentence every layer-gap refusal ends with. Written once so that
-#: `tlgr agent capabilities` and the docs cannot describe the gap differently.
-LAYER_229 = (
-    "it is a layer-229 method and the pinned Telethon speaks layer 227; "
-    "tlgr refuses rather than guessing at a constructor id"
+#: The one sentence every not-yet-implemented refusal ends with. Written once so
+#: that `tlgr agent capabilities` and the docs cannot describe the gap differently.
+NOT_IMPLEMENTED = (
+    "Telegram and the pinned Telethon have it, but tlgr does not implement it yet; nothing was sent"
 )
 
 
-def unsupported(feature: str, reason: str = LAYER_229) -> Any:
-    """Refuse a feature this build genuinely cannot perform (exit 13)."""
+def unsupported(feature: str, reason: str = NOT_IMPLEMENTED) -> Any:
+    """Refuse a feature this build does not have (exit 13)."""
     raise NotSupportedError(f"{feature} is not supported: {reason}")
 
 
@@ -291,26 +292,41 @@ def key_text(raw: bytes | None) -> str:
 # Keyboards — the schema, both ways
 # ---------------------------------------------------------------------------
 
-#: TL class suffix → the `type` name the JSON schema uses.
+#: `button.type` class → the `type` name the JSON schema uses. A TL button is a
+#: label plus one of these; the first group belongs to a reply keyboard
+#: (`KeyboardButton`), the second to an inline one (`KeyboardInlineButton`).
 BUTTON_TYPES: dict[str, str] = {
-    "KeyboardButton": "text",
-    "KeyboardButtonCallback": "callback",
-    "KeyboardButtonUrl": "url",
-    "KeyboardButtonUrlAuth": "url_auth",
-    "InputKeyboardButtonUrlAuth": "url_auth",
-    "KeyboardButtonSwitchInline": "switch_inline",
-    "KeyboardButtonWebView": "webview",
-    "KeyboardButtonSimpleWebView": "simple_webview",
-    "KeyboardButtonGame": "game",
-    "KeyboardButtonBuy": "buy",
-    "KeyboardButtonRequestPhone": "request_phone",
-    "KeyboardButtonRequestGeoLocation": "request_geo",
-    "KeyboardButtonRequestPoll": "request_poll",
-    "KeyboardButtonRequestPeer": "request_peer",
-    "KeyboardButtonUserProfile": "user_profile",
-    "InputKeyboardButtonUserProfile": "user_profile",
-    "KeyboardButtonCopy": "copy",
+    "ButtonTypeDefault": "text",
+    "ButtonTypeRequestPhone": "request_phone",
+    "ButtonTypeRequestGeoLocation": "request_geo",
+    "ButtonTypeRequestPoll": "request_poll",
+    "ButtonTypeRequestPeer": "request_peer",
+    "InputButtonTypeRequestPeer": "request_peer",
+    "ButtonTypeSimpleWebView": "simple_webview",
+    "InlineButtonTypeCallback": "callback",
+    "InlineButtonTypeUrl": "url",
+    "InlineButtonTypeUrlAuth": "url_auth",
+    "InputInlineButtonTypeUrlAuth": "url_auth",
+    "InlineButtonTypeSwitchInline": "switch_inline",
+    "InlineButtonTypeWebView": "webview",
+    "InlineButtonTypeGame": "game",
+    "InlineButtonTypeBuy": "buy",
+    "InlineButtonTypeUserProfile": "user_profile",
+    "InputInlineButtonTypeUserProfile": "user_profile",
+    "InlineButtonTypeCopy": "copy",
+    "InlineButtonTypeDisabled": "disabled",
 }
+
+
+def button_kind(button: Any) -> str:
+    """The schema `type` of a TL button, or `unsupported`."""
+    return BUTTON_TYPES.get(type(getattr(button, "type", None)).__name__, "unsupported")
+
+
+def button_field(button: Any, name: str, default: Any = None) -> Any:
+    """What *button* carries besides its label: its url, payload, button id."""
+    return getattr(getattr(button, "type", None), name, default)
+
 
 _MARKUP_KINDS = {
     "ReplyInlineMarkup": "inline",
@@ -322,21 +338,21 @@ _MARKUP_KINDS = {
 
 def button_model(button: Any) -> KeyboardButton:
     """One TL button as the schema row `--keyboard` would write."""
-    kind = BUTTON_TYPES.get(type(button).__name__, "unsupported")
-    data = getattr(button, "data", None)
+    kind = button_kind(button)
+    data = button_field(button, "data", None)
     return KeyboardButton(
         text=str(getattr(button, "text", "") or ""),
         type=kind,
         data=key_text(data) if data else None,
-        url=getattr(button, "url", None),
-        query=getattr(button, "query", None),
-        user_id=_user_id(getattr(button, "user_id", None)),
-        requires_password=bool(getattr(button, "requires_password", False)),
-        same_peer=bool(getattr(button, "same_peer", False)),
-        copy_text=getattr(button, "copy_text", None),
-        button_id=getattr(button, "button_id", None),
-        fwd_text=getattr(button, "fwd_text", None),
-        request_write_access=bool(getattr(button, "request_write_access", False)),
+        url=button_field(button, "url", None),
+        query=button_field(button, "query", None),
+        user_id=_user_id(button_field(button, "user_id", None)),
+        requires_password=bool(button_field(button, "requires_password", False)),
+        same_peer=bool(button_field(button, "same_peer", False)),
+        copy_text=button_field(button, "copy_text", None),
+        button_id=button_field(button, "button_id", None),
+        fwd_text=button_field(button, "fwd_text", None),
+        request_write_access=bool(button_field(button, "request_write_access", False)),
     )
 
 
@@ -388,10 +404,12 @@ def keyboard_tl(spec: Any, *, field: str = "keyboard") -> Any:
         raise UsageError(f"--{field}: expected a keyboard object", field=field)
 
     kind = str(spec.get("kind") or "inline")
-    rows: list[Any] = []
-    for row in spec.get("rows") or []:
-        buttons = [_button_tl(entry, field=field) for entry in row]
-        rows.append(types.KeyboardButtonRow(buttons=buttons))
+    inline = kind == "inline"
+    row_class = types.KeyboardInlineButtonRow if inline else types.KeyboardButtonRow
+    rows: list[Any] = [
+        row_class(buttons=[_button_tl(entry, field=field, inline=inline) for entry in row])
+        for row in spec.get("rows") or []
+    ]
     if kind == "inline":
         return types.ReplyInlineMarkup(rows=rows)
     if kind == "keyboard":
@@ -414,49 +432,63 @@ def keyboard_tl(spec: Any, *, field: str = "keyboard") -> Any:
     raise UsageError(f"--{field}: kind must be inline, keyboard, hide or force_reply", field=field)
 
 
-def _button_tl(entry: Any, *, field: str) -> Any:
+#: The button kinds each keyboard can carry, in the order errors list them.
+_INLINE_KINDS = ("callback", "url", "switch_inline", "webview", "copy", "game")
+_REPLY_KINDS = ("text", "simple_webview", "request_phone", "request_geo", "request_poll")
+
+
+def _button_tl(entry: Any, *, field: str, inline: bool) -> Any:
     from telethon.tl import types
 
     if not isinstance(entry, dict):
         raise UsageError(f"--{field}: every button must be an object", field=field)
     text = str(entry.get("text") or "")
     kind = str(entry.get("type") or "text")
-    if kind == "text":
-        return types.KeyboardButton(text=text)
+    allowed = _INLINE_KINDS if inline else _REPLY_KINDS
+    if kind not in allowed:
+        where = "an inline" if inline else "a reply"
+        raise UsageError(
+            f"--{field}: {kind!r} is not a button kind tlgr can put on {where} keyboard "
+            f"({', '.join(allowed)})",
+            field=field,
+        )
+    url = str(entry.get("url") or "")
+    if inline:
+        return types.KeyboardInlineButton(text=text, type=_inline_type(entry, kind, url, field))
+    made: Any
+    if kind == "simple_webview":
+        made = types.ButtonTypeSimpleWebView(url=url)
+    elif kind == "request_phone":
+        made = types.ButtonTypeRequestPhone()
+    elif kind == "request_geo":
+        made = types.ButtonTypeRequestGeoLocation()
+    elif kind == "request_poll":
+        made = types.ButtonTypeRequestPoll(quiz=entry.get("quiz"))
+    else:
+        made = types.ButtonTypeDefault()
+    return types.KeyboardButton(text=text, type=made)
+
+
+def _inline_type(entry: dict[str, Any], kind: str, url: str, field: str) -> Any:
+    from telethon.tl import types
+
     if kind == "callback":
-        return types.KeyboardButtonCallback(
-            text=text,
+        return types.InlineButtonTypeCallback(
             data=payload_bytes(entry.get("data"), field=field) or b"",
             requires_password=bool(entry.get("requires_password")) or None,
         )
     if kind == "url":
-        return types.KeyboardButtonUrl(text=text, url=str(entry.get("url") or ""))
+        return types.InlineButtonTypeUrl(url=url)
     if kind == "switch_inline":
-        return types.KeyboardButtonSwitchInline(
-            text=text,
+        return types.InlineButtonTypeSwitchInline(
             query=str(entry.get("query") or ""),
             same_peer=bool(entry.get("same_peer")) or None,
         )
     if kind == "webview":
-        return types.KeyboardButtonWebView(text=text, url=str(entry.get("url") or ""))
-    if kind == "simple_webview":
-        return types.KeyboardButtonSimpleWebView(text=text, url=str(entry.get("url") or ""))
+        return types.InlineButtonTypeWebView(url=url)
     if kind == "copy":
-        return types.KeyboardButtonCopy(text=text, copy_text=str(entry.get("copy_text") or ""))
-    if kind == "game":
-        return types.KeyboardButtonGame(text=text)
-    if kind == "request_phone":
-        return types.KeyboardButtonRequestPhone(text=text)
-    if kind == "request_geo":
-        return types.KeyboardButtonRequestGeoLocation(text=text)
-    if kind == "request_poll":
-        return types.KeyboardButtonRequestPoll(text=text, quiz=entry.get("quiz"))
-    raise UsageError(
-        f"--{field}: {kind!r} is not a button kind tlgr can author "
-        "(text, callback, url, switch_inline, webview, simple_webview, copy, game, "
-        "request_phone, request_geo, request_poll)",
-        field=field,
-    )
+        return types.InlineButtonTypeCopy(copy_text=str(entry.get("copy_text") or ""))
+    return types.InlineButtonTypeGame()
 
 
 # ---------------------------------------------------------------------------

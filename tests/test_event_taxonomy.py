@@ -41,14 +41,14 @@ class TestCompleteness:
         )
         assert extra == []
 
-    def test_the_layer_229_list_is_disjoint_from_the_installed_one(self):
-        overlap = sorted(set(eventtypes.NEWER_THAN_LAYER_227) & set(TELETHON_UPDATES))
+    def test_the_newer_list_is_disjoint_from_the_installed_one(self):
+        overlap = sorted(set(eventtypes.NEWER_THAN_TELETHON) & set(TELETHON_UPDATES))
         assert overlap == [], f"{overlap} are parseable here; drop the since_layer note"
 
     def test_every_mapped_type_is_declared(self):
         declared = set(eventtypes.TYPES)
         mapped = set(eventtypes.CONSTRUCTORS.values()) | set(
-            eventtypes.NEWER_THAN_LAYER_227.values()
+            eventtypes.NEWER_THAN_TELETHON.values()
         )
         assert sorted(mapped - declared) == []
 

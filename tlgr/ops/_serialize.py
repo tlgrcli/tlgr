@@ -164,8 +164,10 @@ def entity_to_peer(entity: Any) -> Peer:
     else:
         kind, title = "unknown", str(getattr(entity, "title", "") or "")
 
+    # A community is addressed and numbered like a channel, but it is not a chat.
+    marks_as = "channel" if name in ("Community", "CommunityForbidden") else kind
     return Peer(
-        id=marked_id(raw_id, kind),
+        id=marked_id(raw_id, marks_as),
         raw_id=raw_id,
         kind=kind,  # type: ignore[arg-type]
         title=title,
@@ -497,7 +499,7 @@ def reply_markup(markup: Any) -> ReplyMarkup | None:
     flat row-major index `bot press --button <n>` takes, printed rather than
     left to be counted.
     """
-    from tlgr.ops._bots import BUTTON_TYPES
+    from tlgr.ops._bots import button_field, button_kind
 
     kinds = {
         "ReplyInlineMarkup": "inline",
@@ -514,21 +516,21 @@ def reply_markup(markup: Any) -> ReplyMarkup | None:
     for row in getattr(markup, "rows", None) or []:
         built: list[Button] = []
         for button in getattr(row, "buttons", None) or []:
-            data = getattr(button, "data", None)
-            user_id = getattr(button, "user_id", None)
+            data = button_field(button, "data", None)
+            user_id = button_field(button, "user_id", None)
             built.append(
                 Button(
                     text=str(getattr(button, "text", "") or ""),
-                    type=BUTTON_TYPES.get(type(button).__name__, "unsupported"),
+                    type=button_kind(button),
                     n=index,
                     data_b64=base64.b64encode(data).decode() if data else None,
-                    url=getattr(button, "url", None),
-                    query=getattr(button, "query", None),
+                    url=button_field(button, "url", None),
+                    query=button_field(button, "query", None),
                     user_id=int(user_id) if isinstance(user_id, int) else None,
-                    requires_password=bool(getattr(button, "requires_password", False)),
-                    same_peer=bool(getattr(button, "same_peer", False)),
-                    copy_text=getattr(button, "copy_text", None),
-                    button_id=getattr(button, "button_id", None),
+                    requires_password=bool(button_field(button, "requires_password", False)),
+                    same_peer=bool(button_field(button, "same_peer", False)),
+                    copy_text=button_field(button, "copy_text", None),
+                    button_id=button_field(button, "button_id", None),
                 )
             )
             index += 1

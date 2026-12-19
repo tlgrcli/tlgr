@@ -1,6 +1,6 @@
 """Every private Telethon API tlgr touches, behind a feature probe.
 
-tlgr needs four things Telethon 1.44 does not expose publicly: persisting
+tlgr needs a few things Telethon 1.46 does not expose publicly: persisting
 update state without disconnecting, learning that a reconnect happened,
 learning that the server said "your gap is too long", and reading a request's
 flood-wait memory. Reaching into `client._save_states_and_entities` from five
@@ -29,6 +29,7 @@ __all__ = [
     "entity_count",
     "install_reconnect_hook",
     "install_too_long_hook",
+    "patch_community_dialogs",
     "probe",
     "save_state",
     "session_state",
@@ -105,6 +106,29 @@ async def save_state(client: Any) -> bool:
     return ok
 
 
+def patch_community_dialogs() -> bool:
+    """Let Telethon's `iter_dialogs` step over a Community in the chat list.
+
+    Since layer 233 `messages.getDialogs` can return a `dialogCommunity` row:
+    a community's notification settings, not a chat. Unlike every other row it
+    has no `peer` and no `top_message`, and Telethon 1.46 reads both from each
+    row, so one community in the list ended the whole walk with an
+    AttributeError, and with it the warm-up and every lookup that scans dialogs.
+
+    The row is given a peer no entity can have. `iter_dialogs` already skips a
+    row whose peer came without an entity, and because the row still counts
+    towards the page, a full page is not mistaken for the last one.
+    """
+    from telethon.tl import types
+
+    row = getattr(types, "DialogCommunity", None)
+    if row is None or hasattr(row, "peer"):
+        return False
+    row.peer = property(lambda self: types.PeerChannel(channel_id=0))
+    row.top_message = 0
+    return True
+
+
 def install_reconnect_hook(client: Any, callback: Callable[[], Any]) -> bool:
     """Call *callback* after Telethon finishes an automatic reconnect.
 
@@ -170,7 +194,7 @@ def install_too_long_hook(client: Any, callback: Callable[[str, int | None], Any
             return original_global(self, diff, chat_hashes)
 
         overrides["apply_difference"] = apply_difference
-    else:  # pragma: no cover - present in 1.44
+    else:  # pragma: no cover - present in 1.46
         _warn_once("MessageBox.apply_difference")
 
     original_channel = getattr(base, "apply_channel_difference", None)
@@ -183,7 +207,7 @@ def install_too_long_hook(client: Any, callback: Callable[[str, int | None], Any
             return original_channel(self, request, diff, chat_hashes)
 
         overrides["apply_channel_difference"] = apply_channel_difference
-    else:  # pragma: no cover - present in 1.44
+    else:  # pragma: no cover - present in 1.46
         _warn_once("MessageBox.apply_channel_difference")
 
     if len(overrides) == 1:
@@ -221,7 +245,7 @@ def clear_config_cache(client: Any) -> bool:
 def session_state(client: Any) -> tuple[dict[str, Any], dict[int, int]]:
     """`({pts, qts, seq, date}, {channel_id: pts})` from the session.
 
-    Telethon 1.44 has no public accessor for its update state: the common box
+    Telethon 1.46 has no public accessor for its update state: the common box
     lives in the session's `update_state` table under entity id 0 and the
     per-channel boxes under their channel ids. Reading it here — once, behind
     a name — is what lets `sync status` answer "how far behind is this

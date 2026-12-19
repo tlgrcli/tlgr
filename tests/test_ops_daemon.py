@@ -708,7 +708,7 @@ class TestAgent:
     def test_capabilities_separates_cannot_from_will_not(self, tlgr_home):
         report = local("agent.capabilities", {})
         assert report.event_types > 100
-        assert report.unsupported_constructors
+        assert report.unsupported_constructors == []
         assert any("read receipt" in row["action"] for row in report.prohibited)
 
     def test_a_section_narrows_the_report(self, tlgr_home):

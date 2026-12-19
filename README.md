@@ -690,14 +690,14 @@ re-drives them.
 
 ## Gateway -- Background Jobs
 
-tlgr also ships with a deterministic, always-on Gateway that runs background jobs on your Telegram account. Define declarative pipelines in `~/.tlgr/jobs.yaml` that automatically react to incoming messages -- auto-reply, auto-forward, filter by chat type, time of day, content, and more.
+tlgr also ships with a deterministic, always-on Gateway that runs background jobs on your Telegram account. Define declarative pipelines in `~/.tlgr/jobs.yaml` that automatically react to incoming messages -- auto-reply, comment under channel posts, auto-forward, filter by chat type, time of day, content, and more.
 
 ```mermaid
 flowchart LR
     TG["Telegram event"] --> F["Filters"]
     F -->|"passed"| P["Processors"]
     P --> A["Actions"]
-    A --> R["reply / forward / ..."]
+    A --> R["reply / comment / forward / ..."]
 ```
 
 A few examples of what you can do:

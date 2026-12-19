@@ -14,7 +14,7 @@ from tlgr.processors import ProcessorChain
 class TestRegistry:
     def test_builtin_actions_registered(self):
         names = list_actions()
-        for name in ("reply", "forward", "react", "read", "view"):
+        for name in ("reply", "forward", "react", "read", "view", "comment"):
             assert name in names
             assert isinstance(get_action(name), Action)
 
@@ -99,6 +99,28 @@ class TestReply:
     def test_invalid(self, config):
         with pytest.raises(ActionError):
             self.action.parse(config)
+
+
+class TestComment:
+    action = get_builtin("comment")
+
+    def test_takes_what_reply_takes(self):
+        assert self.action.parse("hi") == {"text": "hi", "typing": True}
+        with pytest.raises(ActionError, match="comment"):
+            self.action.parse({"text": "hi", "to": "@group"})
+
+    def test_processors_apply_to_the_text(self):
+        chain = ProcessorChain().add("add_prefix", {"prefix": "[bot]"})
+        params = self.action.parse("hi")
+        planned = self.action.plan(_facts(peer="channel"), params, chain, RNG)
+        assert planned[0]["text"] == "[bot]\nhi"
+
+    @pytest.mark.parametrize(
+        "facts",
+        [{"peer": "user"}, {"peer": "megagroup"}, {"peer": "channel", "service": True}],
+    )
+    def test_only_a_channel_post_has_comments(self, facts):
+        assert self.action.plan(_facts(**facts), self.action.parse("hi"), None, RNG) == []
 
 
 class TestReact:

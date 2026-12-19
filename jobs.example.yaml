@@ -16,7 +16,8 @@ pacing:
     view:    {every: 2s}
     forward: {every: 1.5s}
     reply:   {every: 1.5s}
-    expire:  {react: 24h, view: 24h, reply: 24h}
+    comment: {every: 15s, per_hour: 60}
+    expire:  {react: 24h, view: 24h, reply: 24h, comment: 24h}
 
 jobs:
   # Acknowledge DMs from contacts the way a person would: read after a
@@ -67,6 +68,15 @@ jobs:
       - forward:
           to: ["@my_archive", "@friend"]
           drop_author: true
+
+  # Comment under a channel's posts (in its linked discussion group)
+  - name: first-comment
+    account: main
+    filters:
+      chat_id: "@some_channel"
+      contains: [release]
+    actions:
+      - comment: {text: "Congrats on the release!", delay: 1-3m}
 
   # Forward with per-action processors
   - name: cleaned-forward

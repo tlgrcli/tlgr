@@ -212,7 +212,7 @@ exactly what a parse mode did, in the UTF-16 offsets Telegram counts in, before
 sending.
 
 Beyond the ten verbs above the group also has `preview`, `compose`, `summarize`,
-`translate`, `transcribe`, `report`, `thread list`, `view get`,
+`translate`, `transcribe`, `report`, `thread get`, `thread list`, `view get`,
 `read-receipt list`, `scheduled send`, `dice list`, `effect list`, `paid set`,
 `fact-check set`, `game *`, `sponsored *`, `suggested *` and `tone *`. Run
 `tlgr message --help`, or read the generated `docs/reference/message.md`.

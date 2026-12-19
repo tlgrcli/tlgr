@@ -11,7 +11,7 @@ flowchart TB
     FILT -->|"passed"| PROC["Processors\ntext modification chain (optional)"]
     PROC --> ACT["Action List\n1..N actions"]
     ACT --> SCH["Action scheduler\n(per account: delay, pacer, persistence)"]
-    SCH --> OPS["op layer\nforward, reply, react, read, view"]
+    SCH --> OPS["op layer\nforward, reply, comment, react, read, view"]
 
     FILT -->|"rejected"| DROP["skip"]
 ```
@@ -268,8 +268,8 @@ def uppercase(text, config=None):
 
 ## Actions
 
-Five built-in actions: `forward`, `reply`, `react`, `read` and `view`. Every
-one runs through the op layer (the same code paths the CLI uses), in process,
+Six built-in actions: `forward`, `reply`, `comment`, `react`, `read` and
+`view`. Every one runs through the op layer (the same code paths the CLI uses), in process,
 for the job's account, so a job inherits the policy allow/deny list, the rate
 limiter, the flood-wait budget and the self-origin events on the bus. The
 reference for each action and its keys is `tlgr/actions/README.md`.
@@ -278,6 +278,7 @@ reference for each action and its keys is `tlgr/actions/README.md`.
 actions:
   - forward: {to: ["@archive"], drop_author: true}
   - reply: {text: "Got it", typing: true, delay: 1-3m}
+  - comment: {text: "Nice one", delay: 1-3m}   # under a channel post
   - react: {emoji: ["👍", "❤", "🔥"], percent: 60, delay: 30-300s}
   - read: {delay: 10-90s, mentions: true}
   - view: {delay: 15-120s}
@@ -319,7 +320,8 @@ pacing:                    # optional; these are the defaults
     view:    {every: 2s}
     forward: {every: 1.5s}
     reply:   {every: 1.5s}
-    expire:  {react: 24h, view: 24h, reply: 24h}   # read and forward: never
+    comment: {every: 15s, per_hour: 60}
+    expire:  {react: 24h, view: 24h, reply: 24h, comment: 24h}   # read and forward: never
 ```
 
 An absent `per_hour` keeps the default cap; `per_hour: null` lifts it.
@@ -327,7 +329,9 @@ An absent `per_hour` keeps the default cap; `per_hour: null` lifts it.
 after its event arrived is dropped and counted as `expired`.
 
 Failures: a FLOOD_WAIT reschedules the item after the wait and doubles that
-queue's spacing (up to 8x, recovering after ten quiet minutes); a transient
+queue's spacing (up to 8x, recovering after ten quiet minutes); slow mode
+(SLOWMODE_WAIT) is one chat's rule, so it reschedules the item and leaves the
+queue alone; a transient
 failure (network, server) is retried after about 5 s, 30 s and 2 min, and a
 forward or read (which never expire) then every ten minutes for about an
 hour and a half; any
@@ -354,8 +358,8 @@ it reacts and replies. `presence` changes that, per account:
   Overlapping blips merge.
 * `session`: online while any action of the account is running or due within
   a few seconds, offline about 5 s after the last.
-* `quiet_hours: "01:00-08:00"`: read, view, react and reply (not forward) are
-  held until the window ends, then released through the pacer, spread over
+* `quiet_hours: "01:00-08:00"`: read, view, react, reply and comment (not
+  forward) are held until the window ends, then released through the pacer, spread over
   five minutes. The window is in `[defaults] timezone`, or local time.
 
 Two jobs asking for different modes on one account: the most online request
@@ -372,11 +376,13 @@ dropped and counted as `superseded`, according to `on_takeover`:
 
 | `on_takeover` | Drops |
 |---------------|-------|
-| `cancel` (default) | read, view, react and reply |
+| `cancel` (default) | read, view, react, reply and comment |
 | `cancel_read` | read and view only |
 | `ignore` | nothing |
 
-Forwards are never cancelled. Reads and sends tlgr made itself are told apart
+Forwards are never cancelled. A pending comment belongs to the channel, so it
+is the channel you read or post in that cancels it, not its discussion group.
+Reads and sends tlgr made itself are told apart
 by the message ids it recorded, so its own read receipt does not count as a
 takeover.
 
@@ -392,8 +398,8 @@ tlgr job queue cancel --chat @alice --yes
 tlgr job queue cancel --all --yes
 ```
 
-Counters per action: `done`, `skipped` (percent roll, nothing to view, album
-sibling), `superseded` (takeover or cancel), `expired`, `pending`, `errors`
+Counters per action: `done`, `skipped` (percent roll, nothing to view or to
+comment on, album sibling), `superseded` (takeover or cancel), `expired`, `pending`, `errors`
 (with `last_error`). `tlgr daemon status` also shows each account's queue.
 
 ### Adding a custom action

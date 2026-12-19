@@ -81,8 +81,39 @@ held by quiet hours, never cancelled by a takeover.
 Typing lasts about 40 characters a second of the text, clamped to 2-15 s
 (`chat.typing`), then `message.send` goes out as a reply to the message. The
 reply queue is not held while typing: the item is re-queued for the moment
-typing ends. No indicator in a broadcast channel. An album gets one reply.
+typing ends. No indicator in a broadcast channel, where a reply is a new post
+(for a subscriber, an error); use `comment` there. An album gets one reply.
 Pacing: 1 per 1.5 s. Expires after 24 h.
+
+### comment
+
+```yaml
+- comment: "Nice one"
+- comment: {text: "Nice one", typing: true, delay: 1-3m, processors: [...]}
+```
+
+| Key | Type | Description |
+|-----|------|-------------|
+| `text` | `str` | The comment; processors apply to it |
+| `typing` | `bool` | Show "typing..." in the thread first (default `true`) |
+
+Comments under the channel post that triggered the job. `reply` cannot do
+this: comments live in the channel's linked discussion group, as replies to
+the copy of the post Telegram puts there. The action finds that copy
+(`message.thread.get`), types in its thread, then sends the text as a reply to
+it (`message.send`).
+
+* Only a post in a broadcast channel has comments; any other message counts
+  as `skipped`. An album gets one comment, on its first message.
+* Telegram makes the copy after the post goes out, so the action starts 5 s
+  late (on top of `delay`) and asks again while the post is under a minute
+  old. After that, a post with no comment thread counts under `errors`: the
+  channel has no discussion group, or comments are off for that post.
+* You need not be in the discussion group unless it requires joining
+  (CHAT_GUEST_SEND_FORBIDDEN, an error: join it once by hand). The action
+  never joins a group and never pays Stars to comment.
+
+Pacing: 1 per 15 s, at most 60 an hour. Expires after 24 h.
 
 ### react
 

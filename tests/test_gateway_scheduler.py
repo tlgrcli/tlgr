@@ -34,6 +34,7 @@ from telethon.tl import types
 
 from tlgr.actions.read import reading_seconds
 from tlgr.actions.reply import typing_seconds
+from tlgr.core.errors import NotFoundError
 from tlgr.gateway.config import _parse_job
 from tlgr.gateway.engine import Gateway
 from tlgr.gateway.pacer import PacingRule
@@ -425,6 +426,124 @@ class TestReply:
         assert runner.ops() == ["message.send"]
 
 
+DISCUSSION = -1000000006000
+
+
+class TestComment:
+    @pytest.fixture
+    def thread(self, sched):
+        _, runner, _ = sched
+        runner.results["message.thread.get"] = {"discussion_chat_id": DISCUSSION, "root_id": 900}
+        runner.results["message.send"] = {"id": 950}
+
+    async def test_it_types_and_replies_in_the_discussion_thread(self, sched, thread):
+        scheduler, runner, clock = sched
+        job = _job(scheduler, [{"comment": "first!"}])
+        await deliver(job, channel_update(40))
+        await clock.advance(4)
+        assert runner.calls == []  # the copy is given a moment to appear
+        await clock.advance(2)
+        assert runner.ops() == ["message.thread.get", "chat.typing", "message.send"]
+        assert runner.requests("message.thread.get") == [{"chat": str(CHANNEL_ID), "msg_id": 40}]
+        assert runner.requests("chat.typing") == [
+            {"chat": str(DISCUSSION), "topic": 900, "duration": 2.0}
+        ]
+        assert runner.requests("message.send") == [
+            {"chat": str(DISCUSSION), "text": "first!", "reply_to": 900, "parse": "md"}
+        ]
+        assert _stats(scheduler)["done"] == 1
+
+    async def test_a_message_outside_a_channel_is_skipped(self, sched, thread):
+        scheduler, runner, clock = sched
+        job = _job(scheduler, [{"comment": "hi"}])
+        await deliver(job, private_update(10))
+        await clock.advance(10)
+        assert runner.calls == []
+        assert _stats(scheduler)["skipped"] == 1
+
+    async def test_a_copy_that_is_not_there_yet_is_asked_for_again(self, sched, thread):
+        scheduler, runner, clock = sched
+        runner.fail("message.thread.get", NotFoundError("no thread"))
+        job = _job(scheduler, [{"comment": "first!"}])
+        await deliver(job, channel_update(40))
+        await clock.run_for(40, step=1)
+        assert len(runner.requests("message.thread.get")) == 2
+        assert len(runner.requests("message.send")) == 1
+        assert _stats(scheduler)["errors"] == 0
+
+    async def test_a_post_without_comments_ends_as_an_error(self, sched):
+        scheduler, runner, clock = sched
+        runner.fail("message.thread.get", *[NotFoundError("no thread")] * 20)
+        job = _job(scheduler, [{"comment": "first!"}])
+        await deliver(job, channel_update(40))
+        await clock.run_for(180, step=1)
+        assert 2 <= len(runner.requests("message.thread.get")) <= 5
+        assert runner.requests("message.send") == []
+        assert _stats(scheduler)["errors"] == 1
+        assert "no thread" in _stats(scheduler)["last_error"]
+
+    async def test_an_old_post_without_comments_is_not_asked_twice(self, sched):
+        scheduler, runner, clock = sched
+        runner.fail("message.thread.get", *[NotFoundError("no thread")] * 20)
+        job = _job(scheduler, [{"comment": {"text": "late", "delay": "10m"}}])
+        await deliver(job, channel_update(40))
+        await clock.run_for(700, step=5)
+        assert len(runner.requests("message.thread.get")) == 1
+        assert _stats(scheduler)["errors"] == 1
+
+    async def test_a_group_that_requires_joining_is_an_error(self, sched, thread):
+        scheduler, runner, clock = sched
+        refused = errors.ChatGuestSendForbiddenError(request=None)
+        runner.fail("chat.typing", refused)
+        runner.fail("message.send", refused)
+        job = _job(scheduler, [{"comment": "first!"}])
+        await deliver(job, channel_update(40))
+        await clock.run_for(60, step=1)
+        assert len(runner.requests("message.send")) == 1
+        assert "CHAT_GUEST_SEND_FORBIDDEN" in _stats(scheduler)["last_error"]
+
+    async def test_an_album_gets_one_comment_on_its_first_message(self, sched, thread):
+        scheduler, runner, clock = sched
+        job = _job(scheduler, [{"comment": "nice"}])
+        await deliver(job, channel_update(40, "", media=photo_media(), grouped_id=7))
+        await deliver(job, channel_update(41, "caption", media=photo_media(), grouped_id=7))
+        await clock.run_for(60, step=1)
+        assert [r["msg_id"] for r in runner.requests("message.thread.get")] == [40]
+        assert len(runner.requests("message.send")) == 1
+
+    async def test_the_echo_of_a_comment_is_not_a_takeover_in_the_group(self, sched, thread):
+        scheduler, runner, clock = sched
+        in_group = channel_update(940, channel=6000)
+        in_group.message.post = False
+        waiting = _job(scheduler, [{"reply": {"text": "hi", "delay": "10m"}}])
+        await deliver(waiting, in_group)
+        echo = channel_update(950, "first!", channel=6000)
+        echo.message.out = True
+        arrived = []
+
+        async def send(request):
+            # The update can beat the answer to the request that caused it.
+            arrived.append(request)
+            await scheduler.on_bus(bus_envelope(), echo)
+            return {"id": 950}
+
+        runner.results["message.send"] = send
+        await deliver(_job(scheduler, [{"comment": "first!"}], name="c"), channel_update(40))
+        await clock.advance(6)
+        assert len(arrived) == 1
+        assert [item.action for item in scheduler.items.values()] == ["reply"]
+
+    async def test_comments_are_spaced_by_their_own_pacer(self, sched, thread):
+        scheduler, runner, clock = sched
+        job = _job(scheduler, [{"comment": {"text": "hi", "typing": False}}])
+        for post in range(40, 44):
+            await deliver(job, channel_update(post))
+        await clock.run_for(120, step=0.5)
+        times = runner.times("message.send")
+        assert len(times) == 4
+        assert min(b - a for a, b in itertools.pairwise(times)) >= 15.0
+
+
 class TestPresence:
     async def test_blip_goes_online_then_offline_after_the_action(self, sched):
         scheduler, runner, clock = sched
@@ -610,6 +729,20 @@ class TestFailures:
         assert len(runner.requests("message.forward")) == 2
         assert _stats(scheduler)["done"] == 1
         assert scheduler.pacers["forward"].slowdown == 2.0
+
+    async def test_slow_mode_holds_the_item_but_not_the_queue(self, sched):
+        scheduler, runner, clock = sched
+        runner.fail("message.send", errors.SlowModeWaitError(request=None, capture=3600))
+        job = _job(scheduler, [{"reply": {"text": "hi", "typing": False}}])
+        await deliver(job, private_update(10))
+        await deliver(job, private_update(11, user=ALICE + 1))
+        await clock.run_for(10, step=0.5)
+        sent = [request["chat"] for request in runner.requests("message.send")]
+        assert sent == [str(ALICE), str(ALICE + 1)]
+        assert scheduler.pacers["reply"].slowdown == 1.0
+        await clock.run_for(3700, step=30)
+        assert runner.requests("message.send")[-1]["chat"] == str(ALICE)
+        assert _stats(scheduler)["done"] == 2
 
     async def test_a_transient_failure_is_retried_with_backoff(self, sched):
         scheduler, runner, clock = sched

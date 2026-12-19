@@ -383,4 +383,6 @@ class Gateway(BaseJob):
                 payload=payload,
                 key=f"{self.name}|{index}|{event}|{facts.chat_id}|{facts.msg_id}|{extra}",
             )
-            scheduler.submit(item, album=album, has_caption=bool(facts.text))
+            scheduler.submit(
+                item, album=album, has_caption=action.album_to_caption and bool(facts.text)
+            )

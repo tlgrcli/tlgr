@@ -242,7 +242,7 @@ class ListReq(Request):
 async def list_(ctx: OpContext, req: ListReq) -> Page[PrepaidGiveaway]:
     """Prepaid giveaways on a channel, or the gift codes I have received.
 
-    `payments.getPrepaidGiveaways` has no request class in Telethon 1.44, but
+    `payments.getPrepaidGiveaways` has no request class in Telethon 1.46, but
     `premium.getBoostsStatus` carries the same `prepaid_giveaways` vector —
     so the answer is the server's, from the method this build can send.
     """

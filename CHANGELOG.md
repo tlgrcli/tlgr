@@ -167,6 +167,25 @@ codes documented in `AGENT.md` are the public API.
 - **Human and `--plain` output strip terminal escape sequences** (C0/C1
   controls, ESC and OSC sequences with their payloads, bidi overrides) from
   text other people wrote. `--json` is unchanged.
+
+- **Telethon 1.46 (API layer 233) is required.** It was `~=1.44.0`, layer 227.
+  `git pull` alone is not enough for an existing install: the dependency has to
+  be reinstalled (`docs/UPGRADING.md`). Session files carry over unchanged.
+  - Telegram replaced every keyboard button class. Reading, pressing and
+    writing buttons works as before, with the same JSON. A `--keyboard` file
+    that puts a reply-keyboard button on an inline keyboard (or the reverse)
+    is now refused by name, where Telegram used to reject the send. A button
+    the bot disabled has `type: "disabled"`.
+  - New event types: `message_ephemeral`, `message_widget`,
+    `dialog_forum_edited`, `bot_widget_query` and `account_wallet`.
+    `bot_stars_subscription` and `bot_ephemeral_callback` are now received.
+  - A community in the chat list no longer matters: Telethon 1.46 stops the
+    dialog walk with an error there, so tlgr steps over the row.
+  - `chat setting set --forum` keeps the forum's sidebar layout, and
+    `chat setting get` reports it as `forum_sidebar`.
+  - Refusals say whose gap it is. Communities, welcome and ephemeral messages,
+    rich bodies and the join web view are "not implemented yet" in tlgr, no
+    longer "Telethon cannot".
 - **Every job action now runs through the op layer and is paced.** `forward`
   and `reply` used to call Telethon directly from the bus handler; they now
   run as `message.forward`, `message.send` and `media.upload` operations, so

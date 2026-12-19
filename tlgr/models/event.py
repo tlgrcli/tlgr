@@ -51,8 +51,8 @@ class EventType(Model):
     #: Which sequence box orders it: pts, qts, seq, channel_pts, version, none.
     box: str = "none"
     bot_only: bool = False
-    #: 0 when this build can parse every source; 229 when Telegram has the
-    #: constructor and Telethon 1.44 does not.
+    #: 0 when this build can parse every source, else the layer that added
+    #: one the pinned Telethon does not have.
     since_layer: int = 0
     available: bool = True
     derived: str = ""

@@ -13,7 +13,7 @@ disagreeing about the same server field:
 * **a gift is addressed by a reference string**, and the three spellings
   (`msg:<id>`, `<peer>:<saved_id>`, a bare slug) must parse and *print* the
   same way in every module;
-* **five payments methods are absent from Telethon 1.44**, and the refusal
+* **five payments methods are absent from Telethon 1.46**, and the refusal
   has to say which one and why, in one sentence, everywhere.
 
 Telethon is imported inside functions, never at module scope (§2.2).
@@ -77,14 +77,14 @@ ABSENT_METHODS: dict[str, str] = {
 def method_gap(feature: str, method: str) -> Any:
     """Refuse a feature whose only MTProto method this Telethon lacks (exit 13).
 
-    Distinct from `_layer.py`: those are layer-229 *features* with no
-    constructor at all, these are individual methods missing from a Telethon
+    Distinct from `_layer.py`: those are *features* tlgr has not written
+    yet, these are individual methods missing from a Telethon
     that otherwise speaks the surface. The command still exists and the rest
     of it still works — only the flag that needs the method refuses.
     """
     answers = ABSENT_METHODS.get(method, "")
     raise NotSupportedError(
-        f"{feature} needs {method}, which Telethon 1.44 has no request class for"
+        f"{feature} needs {method}, which Telethon 1.46 has no request class for"
         + (f" (it is what answers {answers})" if answers else "")
         + "; the rest of this command works, and the flag starts working with "
         "the Telethon uplift without its spelling changing"

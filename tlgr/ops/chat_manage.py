@@ -614,6 +614,7 @@ async def get_settings(ctx: OpContext, req: SettingGetReq) -> SettingsView:
             if getattr(entity, "forum", None) is None
             else ("tabs" if getattr(entity, "forum_tabs", False) else "list")
         ),
+        forum_sidebar=getattr(entity, "forum_sidebar", None),
         view_as=(
             None
             if getattr(full, "view_forum_as_messages", None) is None
@@ -956,6 +957,11 @@ async def set_settings(ctx: OpContext, req: SettingSetReq) -> SettingResult:
     forum = _tri(req.forum)
     tabs = None if req.forum_tabs is None else req.forum_tabs == "tabs"
     if forum is not None or tabs is not None:
+        # The request replaces all three flags, so what was not asked for is sent
+        # as it is now. Telegram only ever sets the sidebar together with tabs.
+        keep_tabs = forum is not False and (
+            tabs if tabs is not None else current.forum_tabs == "tabs"
+        )
         await apply(
             "forum",
             (forum if forum is not None else current.forum, tabs),
@@ -963,7 +969,8 @@ async def set_settings(ctx: OpContext, req: SettingSetReq) -> SettingResult:
             lambda: chan_fn.ToggleForumRequest(
                 channel=channel,
                 enabled=bool(forum if forum is not None else current.forum),
-                tabs=bool(tabs),
+                tabs=keep_tabs,
+                sidebar=keep_tabs and bool(current.forum_sidebar),
             ),
         )
     view_as = None if req.view_as is None else req.view_as == "messages"

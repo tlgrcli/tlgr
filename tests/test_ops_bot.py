@@ -101,60 +101,46 @@ async def fails(client, in_thread, op: str, request: Any = None, **kwargs: Any) 
 
 
 def keyboard(*rows: list[dict[str, Any]]) -> Any:
-    """A `ReplyInlineMarkup` from a compact description."""
+    """A real reply markup from a compact description.
+
+    Telegram has two keyboards with two button classes, and a message carries
+    one or the other, so the kind of the first button decides which is built.
+    """
     from telethon.tl import types
 
-    built = []
-    for row in rows:
-        buttons = []
-        for entry in row:
-            kind = entry.get("type", "callback")
-            text = entry["text"]
-            if kind == "callback":
-                buttons.append(
-                    types.KeyboardButtonCallback(
-                        text=text,
-                        data=entry.get("data", b"cb"),
-                        requires_password=entry.get("requires_password"),
-                    )
-                )
-            elif kind == "url":
-                buttons.append(types.KeyboardButtonUrl(text=text, url=entry["url"]))
-            elif kind == "copy":
-                buttons.append(types.KeyboardButtonCopy(text=text, copy_text=entry["copy_text"]))
-            elif kind == "buy":
-                buttons.append(types.KeyboardButtonBuy(text=text))
-            elif kind == "request_phone":
-                buttons.append(types.KeyboardButtonRequestPhone(text=text))
-            elif kind == "request_geo":
-                buttons.append(types.KeyboardButtonRequestGeoLocation(text=text))
-            elif kind == "request_poll":
-                buttons.append(types.KeyboardButtonRequestPoll(text=text))
-            elif kind == "request_peer":
-                buttons.append(
-                    types.KeyboardButtonRequestPeer(
-                        text=text,
-                        button_id=7,
-                        peer_type=types.RequestPeerTypeUser(),
-                        max_quantity=1,
-                    )
-                )
-            elif kind == "switch_inline":
-                buttons.append(
-                    types.KeyboardButtonSwitchInline(text=text, query=entry.get("query", ""))
-                )
-            elif kind == "webview":
-                buttons.append(types.KeyboardButtonWebView(text=text, url=entry["url"]))
-            elif kind == "url_auth":
-                buttons.append(
-                    types.KeyboardButtonUrlAuth(text=text, url=entry["url"], button_id=3)
-                )
-            elif kind == "game":
-                buttons.append(types.KeyboardButtonGame(text=text))
-            else:  # plain reply-keyboard text button
-                buttons.append(types.KeyboardButton(text=text))
-        built.append(types.KeyboardButtonRow(buttons=buttons))
-    return types.ReplyInlineMarkup(rows=built)
+    reply_kinds = {
+        "text": lambda e: types.ButtonTypeDefault(),
+        "request_phone": lambda e: types.ButtonTypeRequestPhone(),
+        "request_geo": lambda e: types.ButtonTypeRequestGeoLocation(),
+        "request_poll": lambda e: types.ButtonTypeRequestPoll(),
+        "request_peer": lambda e: types.ButtonTypeRequestPeer(
+            button_id=7, peer_type=types.RequestPeerTypeUser(), max_quantity=1
+        ),
+    }
+    inline_kinds = {
+        "callback": lambda e: types.InlineButtonTypeCallback(
+            data=e.get("data", b"cb"), requires_password=e.get("requires_password")
+        ),
+        "url": lambda e: types.InlineButtonTypeUrl(url=e["url"]),
+        "copy": lambda e: types.InlineButtonTypeCopy(copy_text=e["copy_text"]),
+        "buy": lambda e: types.InlineButtonTypeBuy(),
+        "switch_inline": lambda e: types.InlineButtonTypeSwitchInline(query=e.get("query", "")),
+        "webview": lambda e: types.InlineButtonTypeWebView(url=e["url"]),
+        "url_auth": lambda e: types.InlineButtonTypeUrlAuth(url=e["url"], button_id=3),
+        "game": lambda e: types.InlineButtonTypeGame(),
+        "disabled": lambda e: types.InlineButtonTypeDisabled(),
+    }
+    reply = rows[0][0].get("type", "callback") in reply_kinds
+    kinds = reply_kinds if reply else inline_kinds
+    button = types.KeyboardButton if reply else types.KeyboardInlineButton
+    row_class = types.KeyboardButtonRow if reply else types.KeyboardInlineButtonRow
+    built = [
+        row_class(
+            buttons=[button(text=e["text"], type=kinds[e.get("type", "callback")](e)) for e in row]
+        )
+        for row in rows
+    ]
+    return types.ReplyKeyboardMarkup(rows=built) if reply else types.ReplyInlineMarkup(rows=built)
 
 
 def with_buttons(world, chat_id: int, markup: Any, message_id: int = 700) -> Any:
@@ -826,7 +812,7 @@ class TestPressKinds:
         )
         assert bots.called("GetBotCallbackAnswerRequest")[0].password is not None
 
-    async def test_the_two_layer_229_button_kinds_exit_13(
+    async def test_the_two_unimplemented_button_kinds_exit_13(
         self, live_daemon, client, in_thread, bots
     ):
         with_buttons(bots, ALICE, keyboard([{"text": "A"}]))
@@ -836,6 +822,65 @@ class TestPressKinds:
             )
             assert error.exit_code == EXIT_INDETERMINATE
             assert error.code == "NOT_SUPPORTED"
+
+
+class TestKeyboardSchema:
+    """The schema `--keyboard` reads is the one a message prints."""
+
+    INLINE = [
+        {"text": "cb", "type": "callback", "data": "yes", "requires_password": True},
+        {"text": "site", "type": "url", "url": "https://example.org"},
+        {"text": "find", "type": "switch_inline", "query": "cats", "same_peer": True},
+        {"text": "app", "type": "webview", "url": "https://app.example"},
+        {"text": "code", "type": "copy", "copy_text": "X1"},
+        {"text": "play", "type": "game"},
+    ]
+    REPLY = [
+        {"text": "hello"},
+        {"text": "app", "type": "simple_webview", "url": "https://app.example"},
+        {"text": "phone", "type": "request_phone"},
+        {"text": "where", "type": "request_geo"},
+        {"text": "ask", "type": "request_poll", "quiz": True},
+    ]
+
+    @pytest.mark.parametrize(("kind", "row"), [("inline", INLINE), ("keyboard", REPLY)])
+    def test_what_is_written_reads_back_the_same(self, kind, row):
+        from telethon.extensions import BinaryReader
+
+        from tlgr.models.base import to_builtins
+        from tlgr.ops import _bots
+
+        markup = _bots.keyboard_tl({"kind": kind, "rows": [row]})
+        with BinaryReader(bytes(markup)) as reader:  # through the wire format
+            received = reader.tgread_object()
+        back = to_builtins(_bots.keyboard_model(received))
+        assert back.get("kind", "inline") == kind
+        for wrote, read in zip(row, back["rows"][0], strict=True):
+            expected = {k: v for k, v in wrote.items() if k != "quiz"}
+            assert {k: read.get(k) for k in expected} == expected
+            assert read.get("type", "text") == wrote.get("type", "text")
+
+    @pytest.mark.parametrize(
+        ("kind", "button"),
+        [
+            ("inline", {"text": "phone", "type": "request_phone"}),
+            ("inline", {"text": "plain"}),
+            ("keyboard", {"text": "cb", "type": "callback", "data": "x"}),
+            ("inline", {"text": "pay", "type": "buy"}),
+        ],
+    )
+    def test_a_button_on_the_wrong_keyboard_is_refused_by_name(self, kind, button):
+        from tlgr.core.errors import UsageError
+        from tlgr.ops import _bots
+
+        with pytest.raises(UsageError, match=button.get("type", "text")):
+            _bots.keyboard_tl({"kind": kind, "rows": [[button]]})
+
+    async def test_a_disabled_button_says_so(self, live_daemon, client, in_thread, bots):
+        with_buttons(bots, GIFBOT, keyboard([{"text": "Sold out", "type": "disabled"}]))
+        error = await fails(client, in_thread, "bot.press", {"chat": "@gifbot", "msg_id": 700})
+        assert error.exit_code == EXIT_USAGE
+        assert "disabled" in str(error)
 
 
 class TestPressConsent:
@@ -1133,9 +1178,7 @@ class TestBotStream:
         assert [a.text.text for a in actions] == ["one", "two", "three"]
         assert {a.random_id for a in actions} == {99}
 
-    async def test_the_layer_229_stop_flags_exit_13(
-        self, live_daemon, client, in_thread, bot_session
-    ):
+    async def test_the_stop_flags_exit_13(self, live_daemon, client, in_thread, bot_session):
         error = await fails(
             client,
             in_thread,
@@ -1711,7 +1754,7 @@ class TestBotGames:
 
 
 # ---------------------------------------------------------------------------
-# The layer-229 surface
+# The reserved surface
 # ---------------------------------------------------------------------------
 
 

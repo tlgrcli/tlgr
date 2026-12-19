@@ -99,7 +99,12 @@ class SetReq(Request):
     ] = None
     rich_markdown: Annotated[
         str | None,
-        opt("--rich-markdown", metavar="PATH", kind="path", help="Store a rich body (layer 229)."),
+        opt(
+            "--rich-markdown",
+            metavar="PATH",
+            kind="path",
+            help="Store a rich body (not implemented).",
+        ),
     ] = None
 
 
@@ -116,7 +121,7 @@ async def set_draft(ctx: OpContext, req: SetReq) -> Draft:
     if req.rich_markdown:
         _send.require_supported(
             "--rich-markdown",
-            "a rich draft body is layer 229 and the pinned Telethon speaks 227",
+            "tlgr does not write rich draft bodies yet",
         )
 
     peer = await _send.resolve(ctx, req.chat)

@@ -8,7 +8,7 @@ follow from the API rather than from taste.
 * **Both masks are replaced, never patched, server-side.** Every writer here
   therefore reads the current mask first and sends a complete one.
 * **A right this Telethon has no field for is refused, not dropped.**
-  `manage-linked-peers` and `manage-welcome-messages` are layer-229 flags;
+  `manage-linked-peers` and `manage-welcome-messages` are not implemented yet;
   asking for one exits 13 with the reason instead of quietly granting less
   than the caller asked for.
 * **The admin log is normalised but never lossy.** Fifty-odd
@@ -564,9 +564,8 @@ SPEC_PERMISSION_LIST = OperationSpec(
         "The one place the names come from: `chat admin promote --rights`, "
         "`chat member restrict --deny`, `chat permission set --allow` and "
         "`bot default-rights set` all read this table. "
-        "`manage-linked-peers` and `manage-welcome-messages` are layer-229 "
-        "flags Telethon 1.44 cannot express and are marked "
-        "`supported: false` rather than omitted."
+        "`manage-linked-peers` and `manage-welcome-messages` are not "
+        "implemented yet and are marked `supported: false` rather than omitted."
     ),
     rate_class="local",
     columns=("name", "mask", "tl_flag", "supported"),

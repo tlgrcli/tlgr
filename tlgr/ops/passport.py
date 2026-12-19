@@ -58,7 +58,7 @@ __all__ = [
 #: reader who hits it twice recognises it as the same wall.
 _NO_CRYPTO = (
     "Telegram Passport values are encrypted with a secret derived from the cloud "
-    "password (AES-256-CBC plus a SHA-512 KDF). Telethon 1.44 implements none of "
+    "password (AES-256-CBC plus a SHA-512 KDF). Telethon 1.46 implements none of "
     "it, and tlgr will not ship a half-correct implementation of a format that "
     "carries identity documents. Use an official client for this step."
 )

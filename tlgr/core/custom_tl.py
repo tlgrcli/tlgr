@@ -1,13 +1,12 @@
 """Calling a method Telethon's layer does not know about (§6.14).
 
-Telethon 1.44 speaks layer 227. When Telegram ships a method at layer 229 that
+Telethon 1.46 speaks layer 233. When Telegram ships a method in a later layer that
 tlgr needs before Telethon catches up, the choice is: wait for a release, fork
 Telethon, or serialise the request by hand. This module is the third option,
 written down once so that nobody has to rediscover the constructor-id rules
 under deadline.
 
-**Nothing here is used today.** Communities, ephemeral messages and the new
-keyboard model are the only layer-229 features, none is on the P0/P1 path, and
+**Nothing here is used today.** No newer method is on the P0/P1 path, and
 Firebase login is Android-only (§1.2). It ships as the base classes and one
 tested example, because a recipe you have never run is not a recipe.
 
@@ -22,7 +21,7 @@ The four things that are easy to get wrong:
   reply arrives, or the reader raises `TypeNotFoundError` with the id in hex
   and no other clue.
 * a request above the negotiated layer must be wrapped in
-  `InvokeWithLayerRequest`, because the connection announced layer 227 at
+  `InvokeWithLayerRequest`, because the connection announced its own layer at
   `initConnection` time and the server enforces it.
 """
 
@@ -154,7 +153,7 @@ class GetNearestDcRequest(CustomRequest):
 
 # Deliberately *not* registered at import: `NearestDc` is a type Telethon
 # already parses, and replacing its entry in `alltlobjects` would make every
-# ordinary `help.getNearestDc` return this class instead. A real layer-229
+# ordinary `help.getNearestDc` return this class instead. A real newer-layer
 # type has no incumbent, so its own module calls `register()` at import.
 
 

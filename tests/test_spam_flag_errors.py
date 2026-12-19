@@ -59,7 +59,7 @@ def test_peer_flood_gets_its_own_code_not_ipc_error():
 def test_peer_flood_message_is_the_one_telethon_actually_emits():
     # The exact string that was indistinguishable from a generic error.
     err = PeerFloodError(SendMessageRequest)
-    assert "Too many requests" in str(err)
+    assert "The account is limited" in str(err)
     assert _body(_handle_exception(err))["error"] == str(err)
 
 

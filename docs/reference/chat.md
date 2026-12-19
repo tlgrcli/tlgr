@@ -549,7 +549,7 @@ Full: `dialogs.clear-history-both`, `dialogs.clear-history-by-date`, `dialogs.cl
 
 Ban a member from a whole community.
 
-Registered and refusing with NOT_SUPPORTED (exit 13): layer 229.
+Registered and refusing with NOT_SUPPORTED (exit 13): not implemented yet.
 
 ```
 tlgr chat community ban <COMMUNITY> <USER> [OPTIONS]
@@ -580,7 +580,7 @@ Full: `groups-channels-admin.community-link-requests`
 
 Create a Community (a hub grouping several chats).
 
-Registered and refusing with NOT_SUPPORTED (exit 13): the whole Community surface arrived in MTProto layer 229 and Telethon 1.44 speaks 227, so there is no request class to send. The command shape is settled and will start working with the layer uplift.
+Registered and refusing with NOT_SUPPORTED (exit 13): tlgr does not implement Communities yet. The command shape is settled, so nothing about it changes when it starts working.
 
 ```
 tlgr chat community create <TITLE> [OPTIONS]
@@ -612,7 +612,7 @@ Full: `groups-channels-admin.community-create`
 
 List my communities, a community's chats, or its pending link requests.
 
-Registered and refusing with NOT_SUPPORTED (exit 13): layer 229.
+Registered and refusing with NOT_SUPPORTED (exit 13): not implemented yet.
 
 ```
 tlgr chat community list [COMMUNITY] [OPTIONS]
@@ -643,7 +643,7 @@ Full: `dialogs.community-collapse`, `dialogs.notify-community`
 
 Partial: `groups-channels-admin.community-link-requests`, `groups-channels-admin.community-manage-links`
 
-The whole Community surface is layer-229 and refuses with a reason; `chat community set` and `chat community ban` own the two ids.
+The whole Community surface is reserved and refuses with a reason; `chat community set` and `chat community ban` own the two ids.
 
 </details>
 
@@ -651,7 +651,7 @@ The whole Community surface is layer-229 and refuses with a reason; `chat commun
 
 Add, hide, remove a chat in a community, or answer a link request.
 
-Registered and refusing with NOT_SUPPORTED (exit 13): layer 229.
+Registered and refusing with NOT_SUPPORTED (exit 13): not implemented yet.
 
 ```
 tlgr chat community set <COMMUNITY> <CHAT> [STATE] [OPTIONS]
@@ -682,7 +682,7 @@ Full: `groups-channels-admin.community-manage-links`
 
 Partial: `groups-channels-admin.community-link-requests`
 
-Layer-229 surface; `chat community ban` owns the link-requests id.
+Reserved surface; `chat community ban` owns the link-requests id.
 
 </details>
 
@@ -1294,7 +1294,7 @@ Full: `groups-channels-admin.invite-link-revoke`
 
 Join a public group/channel, or a private one by invite link.
 
-`INVITE_REQUEST_SENT` is success-with-pending (exit 0, `pending_approval: true`) and `USER_ALREADY_PARTICIPANT` is `already: true` (exit 0); an expired hash exits 5. A layer-229 join that needs a web view is reported in `needs_web_view` rather than claimed as a join.
+`INVITE_REQUEST_SENT` is success-with-pending (exit 0, `pending_approval: true`) and `USER_ALREADY_PARTICIPANT` is `already: true` (exit 0); an expired hash exits 5. A join that needs a web view is reported in `needs_web_view` rather than claimed as a join.
 
 ```
 tlgr chat join <CHAT|LINK> [OPTIONS]
@@ -1948,7 +1948,7 @@ Reading half; `chat permission set` writes them and owns the id.
 
 Print the canonical right vocabulary (admin mask, member mask, layer support).
 
-The one place the names come from: `chat admin promote --rights`, `chat member restrict --deny`, `chat permission set --allow` and `bot default-rights set` all read this table. `manage-linked-peers` and `manage-welcome-messages` are layer-229 flags Telethon 1.44 cannot express and are marked `supported: false` rather than omitted.
+The one place the names come from: `chat admin promote --rights`, `chat member restrict --deny`, `chat permission set --allow` and `bot default-rights set` all read this table. `manage-linked-peers` and `manage-welcome-messages` are not implemented yet and are marked `supported: false` rather than omitted.
 
 ```
 tlgr chat permission list [OPTIONS]
@@ -2330,7 +2330,7 @@ tlgr chat request list <CHAT> [OPTIONS]
 |---|---|---|---|
 | `--approve` | user |  | Approve one requester. |
 | `--approve-all` | flag |  | Approve every pending request. |
-| `--community` | flag |  | Target a layer-229 community's peer-link requests. |
+| `--community` | flag |  | Target a community's link requests (not implemented). |
 | `--decline` | user |  | Decline one requester. |
 | `--decline-all` | flag |  | Decline every pending request. |
 | `--link` | text |  | Only requests from this invite link. |
@@ -3843,7 +3843,7 @@ Full: `contacts-users.user-wallpaper`, `dialogs.chat-wallpaper-apply-suggested`,
 
 Delete one or all welcome messages.
 
-Registered and refusing with NOT_SUPPORTED (exit 13): layer 229.
+Registered and refusing with NOT_SUPPORTED (exit 13): not implemented yet.
 
 ```
 tlgr chat welcome delete <CHAT> [ID] [OPTIONS]
@@ -3868,7 +3868,7 @@ $ tlgr chat welcome delete @mygroup --all --yes --json
 
 Partial: `groups-channels-admin.welcome-messages`
 
-Layer-229 surface; `chat welcome set` owns the id.
+Reserved surface; `chat welcome set` owns the id.
 
 </details>
 
@@ -3876,7 +3876,7 @@ Layer-229 surface; `chat welcome set` owns the id.
 
 List a group/channel's welcome messages.
 
-Registered and refusing with NOT_SUPPORTED (exit 13). `chatFull.has_welcome_messages` advertises them, but the `ephemeral.*` methods that read them are layer 229 and Telethon 1.44 speaks 227.
+Registered and refusing with NOT_SUPPORTED (exit 13). `chatFull.has_welcome_messages` advertises them, but the tlgr does not call the `ephemeral.*` methods that read them yet.
 
 ```
 tlgr chat welcome list <CHAT> [OPTIONS]
@@ -3898,7 +3898,7 @@ Full: `messages-core.chat-welcome-messages`
 
 Partial: `groups-channels-admin.welcome-messages`
 
-Layer-229 surface; `chat welcome set` owns the writing id.
+Reserved surface; `chat welcome set` owns the writing id.
 
 </details>
 
@@ -3906,7 +3906,7 @@ Layer-229 surface; `chat welcome set` owns the writing id.
 
 Add or edit a welcome message.
 
-Registered and refusing with NOT_SUPPORTED (exit 13): layer 229.
+Registered and refusing with NOT_SUPPORTED (exit 13): not implemented yet.
 
 ```
 tlgr chat welcome set <CHAT> [TEXT] [OPTIONS]

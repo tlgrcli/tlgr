@@ -1411,7 +1411,8 @@ class PressReq(Request):
         opt("--data", metavar="PAYLOAD", help="Address a callback button by its payload."),
     ] = None
     rich_button: Annotated[
-        int | None, opt("--rich-button", metavar="N", help="Button in a layer-229 rich message.")
+        int | None,
+        opt("--rich-button", metavar="N", help="Button in a rich message (not implemented)."),
     ] = None
     ephemeral: Annotated[
         int | None, opt("--ephemeral", metavar="ID", help="Button on an ephemeral bot message.")
@@ -1489,7 +1490,7 @@ async def press(ctx: OpContext, req: PressReq) -> Pressed:
     if not flat:
         raise NotFoundError(f"message {req.msg_id} has no buttons")
     row, col, index, button = _pick(flat, req)
-    kind = _bots.BUTTON_TYPES.get(type(button).__name__, "unsupported")
+    kind = _bots.button_kind(button)
     answer = Pressed(kind=kind, row=row, col=col, n=index, text=getattr(button, "text", None))
     return await _dispatch(ctx, req, peer, message, button, answer)
 
@@ -1509,7 +1510,7 @@ def _pick(flat: list[tuple[int, int, int, Any]], req: PressReq) -> tuple[int, in
     if req.data is not None:
         wanted = _bots.payload_bytes(req.data, field="data")
         for row, col, index, button in flat:
-            if getattr(button, "data", None) == wanted:
+            if _bots.button_field(button, "data", None) == wanted:
                 return row, col, index, button
         raise NotFoundError("no callback button on that message carries that payload")
 
@@ -1576,7 +1577,10 @@ async def _dispatch(
             "a Pay button starts a payment, and tlgr never spends money on your behalf"
         )
     if kind == "unsupported":
-        raise UsageError(f"tlgr cannot press a {type(button).__name__}", field="button")
+        what = type(getattr(button, "type", button)).__name__
+        raise UsageError(f"tlgr cannot press a {what}", field="button")
+    if kind == "disabled":
+        raise UsageError("the bot has disabled that button", field="button")
 
     if kind == "text":
         sent = await _invoke_as(
@@ -1593,17 +1597,19 @@ async def _dispatch(
         return await _press_callback(ctx, req, peer, message, button, answer)
 
     if kind == "url":
-        answer.url = getattr(button, "url", None)
+        answer.url = _bots.button_field(button, "url", None)
         return answer
 
     if kind == "copy":
-        answer.copy_text = getattr(button, "copy_text", None)
+        answer.copy_text = _bots.button_field(button, "copy_text", None)
         return answer
 
     if kind == "url_auth":
         result = await handle(
             fn.RequestUrlAuthRequest(
-                peer=peer, msg_id=int(message.id), button_id=int(getattr(button, "button_id", 0))
+                peer=peer,
+                msg_id=int(message.id),
+                button_id=int(_bots.button_field(button, "button_id", 0)),
             )
         )
         auth = _url_auth_model(result)
@@ -1612,7 +1618,7 @@ async def _dispatch(
         return answer
 
     if kind == "user_profile":
-        user_id = int(getattr(button, "user_id", 0) or 0)
+        user_id = int(_bots.button_field(button, "user_id", 0) or 0)
         answer.user = {"id": user_id}
         return answer
 
@@ -1624,7 +1630,10 @@ async def _dispatch(
             raise NotFoundError("the message does not say which bot to query")
         results = await handle(
             fn.GetInlineBotResultsRequest(
-                bot=bot, peer=where, query=str(getattr(button, "query", "") or ""), offset=""
+                bot=bot,
+                peer=where,
+                query=str(_bots.button_field(button, "query", "") or ""),
+                offset="",
             )
         )
         answer.query_id = str(getattr(results, "query_id", "") or "")
@@ -1636,7 +1645,7 @@ async def _dispatch(
 
     if kind in ("webview", "simple_webview"):
         bot = await _bot_of(ctx, message) or await _bots.input_user(ctx, req.chat)
-        url = str(getattr(button, "url", "") or "")
+        url = str(_bots.button_field(button, "url", "") or "")
         if kind == "webview":
             result = await handle(
                 fn.RequestWebViewRequest(peer=peer, bot=bot, platform=PLATFORM, url=url)
@@ -1780,12 +1789,12 @@ async def _press_callback(
             peer=peer,
             msg_id=int(message.id),
             game=is_game or None,
-            data=None if is_game else getattr(button, "data", None),
+            data=None if is_game else _bots.button_field(button, "data", None),
             password=check,
         )
 
     try:
-        if getattr(button, "requires_password", False):
+        if _bots.button_field(button, "requires_password", False):
             if req.password is None:
                 raise UsageError(
                     "this button is protected by your 2FA password; "
@@ -1817,7 +1826,7 @@ async def _press_request_peer(
     from telethon.tl.functions import messages as fn
 
     handle = client(ctx)
-    peer_type = getattr(button, "peer_type", None)
+    peer_type = _bots.button_field(button, "peer_type", None)
     if type(peer_type).__name__ == "RequestPeerTypeCreateBot":
         if not req.create_bot:
             _refuse("create a bot owned by you", "--create-bot")
@@ -1842,7 +1851,7 @@ async def _press_request_peer(
         fn.SendBotRequestedPeerRequest(
             peer=peer,
             msg_id=int(message.id),
-            button_id=int(getattr(button, "button_id", 0) or 0),
+            button_id=int(_bots.button_field(button, "button_id", 0) or 0),
             requested_peers=resolved,
         )
     )
@@ -1867,7 +1876,7 @@ async def _answer_webapp_request(ctx: OpContext, req: PressReq, peer: Any) -> Pr
     await handle(
         fn.SendBotRequestedPeerRequest(
             peer=peer,
-            button_id=int(getattr(button, "button_id", 0) or 0),
+            button_id=int(_bots.button_field(button, "button_id", 0) or 0),
             requested_peers=resolved,
             webapp_req_id=str(req.webapp_req),
         )
@@ -4139,7 +4148,7 @@ async def recent_set(ctx: OpContext, req: RecentSetReq) -> RecentBots:
 
     category_name = _TOP_PEER_CATEGORIES[req.kind]
     category: Any = getattr(types, category_name, None)
-    if category is None:  # pragma: no cover - layer 227 has every category we name
+    if category is None:  # pragma: no cover - Telethon has every category we name
         _bots.unsupported(f"--kind {req.kind}")
     if req.forget is not None:
         peer = await _send.resolve(ctx, req.forget)
@@ -4232,7 +4241,7 @@ SPEC_REPORT = OperationSpec(
     covers_partial=("bots.miniapp-panel-menu",),
     coverage_note=(
         "Installing and removing a mini app is `bot attach toggle`; reporting "
-        "an ephemeral message needs layer 229 and exits 13."
+        "reporting an ephemeral message is not implemented and exits 13."
     ),
 )
 
@@ -4688,7 +4697,7 @@ SPEC_SCORE_SET = OperationSpec(
 
 
 # ---------------------------------------------------------------------------
-# Layer 229: ephemeral messages and bot welcome messages
+# Reserved: ephemeral messages and bot welcome messages
 # ---------------------------------------------------------------------------
 
 
@@ -4726,9 +4735,8 @@ class EphemeralSendReq(Request):
 async def ephemeral_send(ctx: OpContext, req: EphemeralSendReq) -> EphemeralSent:
     """Send an "only you can see this" bot message.
 
-    `ephemeral.sendMessage#ba8d5f35` and `ephemeral.editMessage#cf9c725b` are
-    layer-229 constructors and the pinned Telethon speaks 227. The operation
-    is registered rather than omitted so that `tlgr agent capabilities` can
+    Reserved: tlgr does not call `ephemeral.sendMessage` or
+    `ephemeral.editMessage` yet. The operation is registered rather than omitted so that `tlgr agent capabilities` can
     say the surface exists and is unavailable — which is a different answer
     from "no such command", and the one an agent can act on.
     """
@@ -4742,11 +4750,7 @@ SPEC_EPHEMERAL_SEND = OperationSpec(
     response=EphemeralSent,
     impl=ephemeral_send,
     summary="Send an ephemeral ('only you can see this') bot message",
-    description=(
-        "Layer 229. Exits 13 (NOT_SUPPORTED) until the pinned Telethon speaks "
-        "it: hand-rolling the request would mean guessing at constructor ids "
-        "for parameters nobody has published."
-    ),
+    description=("Reserved. Exits 13 (NOT_SUPPORTED) until tlgr implements ephemeral messages."),
     mutating=True,
     rate_class="send",
     columns=("chat_id", "ephemeral_id"),
@@ -4770,7 +4774,7 @@ class EphemeralDeleteReq(Request):
 
 
 async def ephemeral_delete(ctx: OpContext, req: EphemeralDeleteReq) -> EphemeralDeleted:
-    """Delete or dismiss an ephemeral bot message. Layer 229; exits 13."""
+    """Delete or dismiss an ephemeral bot message. Reserved; exits 13."""
     _bots.unsupported("bot ephemeral delete")
     raise AssertionError  # pragma: no cover - unreachable; keeps mypy happy
 
@@ -4796,7 +4800,7 @@ class WelcomeListReq(Request):
 
 
 async def welcome_list(ctx: OpContext, req: WelcomeListReq) -> Page[BotWelcomeMessage]:
-    """A chat's bot welcome-message templates. Layer 229; exits 13."""
+    """A chat's bot welcome-message templates. Reserved; exits 13."""
     _bots.unsupported("bot welcome list")
     raise AssertionError  # pragma: no cover - unreachable; keeps mypy happy
 
@@ -4827,7 +4831,7 @@ class WelcomeSetReq(Request):
 
 
 async def welcome_set(ctx: OpContext, req: WelcomeSetReq) -> WelcomeSet:
-    """Add or edit a chat's bot welcome message. Layer 229; exits 13."""
+    """Add or edit a chat's bot welcome message. Reserved; exits 13."""
     _bots.unsupported("bot welcome set")
     raise AssertionError  # pragma: no cover - unreachable; keeps mypy happy
 
@@ -4856,7 +4860,7 @@ class WelcomeDeleteReq(Request):
 
 
 async def welcome_delete(ctx: OpContext, req: WelcomeDeleteReq) -> WelcomeDeleted:
-    """Delete a chat's bot welcome messages. Layer 229; exits 13."""
+    """Delete a chat's bot welcome messages. Reserved; exits 13."""
     _bots.unsupported("bot welcome delete")
     raise AssertionError  # pragma: no cover - unreachable; keeps mypy happy
 

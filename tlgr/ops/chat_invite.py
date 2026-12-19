@@ -703,7 +703,7 @@ SPEC_JOIN = OperationSpec(
     description=(
         "`INVITE_REQUEST_SENT` is success-with-pending (exit 0, "
         "`pending_approval: true`) and `USER_ALREADY_PARTICIPANT` is "
-        "`already: true` (exit 0); an expired hash exits 5. A layer-229 join "
+        "`already: true` (exit 0); an expired hash exits 5. A join "
         "that needs a web view is reported in `needs_web_view` rather than "
         "claimed as a join."
     ),

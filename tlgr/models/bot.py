@@ -540,7 +540,7 @@ class ScoreSet(Model):
 
 
 # ---------------------------------------------------------------------------
-# Layer-229 shapes tlgr models but cannot yet call
+# Shapes tlgr models but does not call yet
 # ---------------------------------------------------------------------------
 
 

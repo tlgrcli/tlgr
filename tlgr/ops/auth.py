@@ -492,7 +492,7 @@ async def send_code(ctx: OpContext, req: SendCodeReq) -> SentCode:
 
     if req.recaptcha_token:
         raise NotSupportedError(
-            "invokeWithReCaptcha is layer 229 and the pinned Telethon speaks 227; "
+            "tlgr does not implement invokeWithReCaptcha yet; "
             "complete the challenge in an official client instead"
         )
     service = _auth.preauth(ctx)

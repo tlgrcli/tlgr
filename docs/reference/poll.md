@@ -69,7 +69,7 @@ tlgr poll create <CHAT> <QUESTION> [OPTION]... [OPTIONS]
 | `--close-at` | datetime |  | Auto-close then. |
 | `--correct` | int |  | Correct option index (quiz). |
 | `--countries` | text |  | Restrict voting to these. |
-| `--description` | text |  | Poll description (layer 229). |
+| `--description` | text |  | Poll description (not supported). |
 | `--duration` | text |  | Auto-close after this long. |
 | `--effect` | text |  | Animated message effect (private chats). |
 | `--explanation` | text |  | Quiz solution text. |
@@ -104,7 +104,7 @@ $ tlgr poll create @team 'Lunch?' Pizza Sushi --json
 
 Full: `poll.allow-adding-options`, `poll.allow-revoting`, `poll.attached-media`, `poll.close-period`, `poll.country-restriction`, `poll.create-regular`, `poll.hide-results-until-close`, `poll.multiple-choice`, `poll.option-media`, `poll.public-voters`, `poll.quiz`, `poll.quiz-explanation`, `poll.quiz-explanation-media`, `poll.send-as`, `poll.shuffle-options`, `poll.subscribers-only`
 
-`--description` (layer 229) is refused with NOT_SUPPORTED: the pinned Telethon's `poll` constructor has no such field.
+`--description` is refused with NOT_SUPPORTED: the pinned Telethon's `poll` constructor has no such field.
 
 </details>
 

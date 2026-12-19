@@ -16,7 +16,7 @@ a wrong implementation gets wrong quietly:
   back;
 * **polarity** — `ChatBannedRights` is inverted, and a single missing `not`
   turns "may not send media" into "may send media";
-* **the layer-229 refusals** — seven commands must exit 13 with an
+* **the reserved surfaces** — seven commands must exit 13 with an
   explanation rather than 1 with a traceback.
 """
 
@@ -458,7 +458,7 @@ class TestMemberRestrict:
         )
         assert code == EXIT_USAGE
 
-    async def test_a_layer_229_right_exits_thirteen(
+    async def test_a_right_tlgr_does_not_set_exits_thirteen(
         self, live_daemon, client, in_thread, admin_world
     ):
         code = await fails(
@@ -707,7 +707,7 @@ class TestPermissions:
             == EXIT_USAGE
         )
 
-    async def test_the_vocabulary_marks_the_layer_gap(
+    async def test_the_vocabulary_marks_what_is_not_supported(
         self, live_daemon, client, in_thread, admin_world
     ):
         rows = await result(client, in_thread, "chat.permission.list", {"mask": "admin"})
@@ -1688,8 +1688,33 @@ class TestExtras:
         assert code == EXIT_NOT_FOUND
 
 
+class TestForumLayout:
+    """`channels.toggleForum` replaces forum, tabs and sidebar together."""
+
+    @pytest.mark.parametrize(
+        ("asked", "sent"),
+        [
+            ({"forum": "on"}, (True, True, True)),
+            ({"forum_tabs": "tabs"}, (True, True, True)),
+            ({"forum_tabs": "list"}, (True, False, False)),
+            ({"forum": "off"}, (False, False, False)),
+        ],
+    )
+    async def test_what_was_not_asked_for_is_kept(
+        self, live_daemon, client, in_thread, forum, asked, sent
+    ):
+        forum.chats[GROUP].forum_tabs = True
+        forum.chats[GROUP].forum_sidebar = True
+        await call(client, in_thread, "chat.setting.set", {"chat": str(GROUP_ID), **asked})
+        requests = forum.called("ToggleForumRequest")
+        if requests:
+            assert (requests[-1].enabled, requests[-1].tabs, requests[-1].sidebar) == sent
+        entity = forum.chats[GROUP]
+        assert (entity.forum, entity.forum_tabs, entity.forum_sidebar) == sent
+
+
 # ---------------------------------------------------------------------------
-# The layer-229 refusals
+# The reserved surfaces
 # ---------------------------------------------------------------------------
 
 
@@ -1713,7 +1738,8 @@ class TestLayerGaps:
             await call(client, in_thread, op, payload)
         body = classify(caught.value)
         assert body.exit_code == EXIT_INDETERMINATE
-        assert "layer 229" in body.message
+        assert "not implemented yet" in body.message
+        assert "nothing was sent" in body.message
 
     async def test_the_rights_vocabulary_names_them_rather_than_hiding_them(
         self, live_daemon, client, in_thread, admin_world

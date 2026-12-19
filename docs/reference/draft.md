@@ -93,7 +93,7 @@ tlgr draft set <CHAT> [TEXT] [OPTIONS]
 | `--preview-url` | text |  | Preview this URL. |
 | `--quote` | text |  | Quoted fragment. |
 | `--reply-to` | msg-id |  | Draft reply target. |
-| `--rich-markdown` | path |  | Store a rich body (layer 229). |
+| `--rich-markdown` | path |  | Store a rich body (not implemented). |
 | `--saved-peer` | chat |  | Draft inside a saved dialog. |
 | `--stdin` | flag |  | Read the draft from stdin. |
 | `--topic` | msg-id |  | Draft inside a topic. |

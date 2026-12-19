@@ -82,7 +82,7 @@ Full: `ai.compose`, `appearance.ai-compose-run`, `messages-core.ai-compose`, `me
 
 Partial: `richmsg.compose-ai`
 
-Composing a rich body needs layer 229 and is refused with NOT_SUPPORTED.
+Composing a rich body is not implemented and refused with NOT_SUPPORTED.
 
 </details>
 
@@ -125,7 +125,7 @@ Full: `messages-core.delete-all-from-user`, `messages-core.delete-for-everyone`,
 
 Partial: `messages-core.ephemeral-messages`
 
---revert needs layer 229's ephemeral.* namespace and is refused.
+--revert needs ephemeral.revertMessage, absent from Telethon 1.46, and is refused.
 
 </details>
 
@@ -203,7 +203,7 @@ Full: `messages-core.edit-caption`, `messages-core.edit-check-permission`, `mess
 
 Partial: `richmsg.tasks`
 
-Checklist tasks live in a layer-229 rich body; --toggle-task is refused.
+Checklist tasks live in a rich body; --toggle-task is refused.
 
 </details>
 
@@ -444,7 +444,7 @@ tlgr message get <CHAT> <MSG_ID> [OPTIONS]
 | `--format` | md|html|text|json |  | Render the text with its entities. |
 | `--full` | flag |  | Include restriction reasons and raw media. |
 | `--raw` | flag |  | Include the raw TL object. |
-| `--rich` | flag |  | Fetch the layer-229 rich body. |
+| `--rich` | flag |  | Fetch the rich body (not implemented). |
 | `--scheduled` | flag |  | Read from the scheduled drawer. |
 | `--vcard-out` | path |  | Write an attached contact card. |
 | `--with-reply` | flag |  | Also resolve the replied-to message. |
@@ -461,7 +461,7 @@ Full: `bots.disabled-button`, `bots.inline-keyboard-render`, `bots.invoice-messa
 
 Partial: `bots.rich-message-view`, `richmsg.get`
 
---rich is refused with NOT_SUPPORTED until Telethon carries layer 229.
+--rich is refused with NOT_SUPPORTED until tlgr reads rich bodies.
 
 </details>
 
@@ -929,7 +929,7 @@ Full: `bots.button-styles-icons`, `bots.paid-broadcast-floodskip`, `bots.paid-me
 
 Partial: `messages-core.send-rich-message`, `richmsg.send`
 
-A layer-229 rich body is refused with NOT_SUPPORTED: the pinned Telethon speaks layer 227 and cannot serialise inputRichMessage*.
+A rich (long-form) body is refused with NOT_SUPPORTED: tlgr does not build inputRichMessage* yet.
 
 </details>
 
@@ -1422,7 +1422,7 @@ tlgr message translate [CHAT] [MSG_ID]... [OPTIONS]
 | Flag | Type | Default | Meaning |
 |---|---|---|---|
 | `--lang`, `--to` | text |  | Target language code. |
-| `--rich` | flag |  | Translate a layer-229 rich body. |
+| `--rich` | flag |  | Translate a rich body (not implemented). |
 | `--text` | text |  | Translate this text instead. |
 
 ```console
@@ -1435,7 +1435,7 @@ Full: `dialogs.translate-messages`, `messages-core.translate-message`
 
 Partial: `bots.rich-message-translate`, `richmsg.translate`
 
-Rich-body translation is layer 229 and refused with NOT_SUPPORTED.
+Rich-body translation is not implemented and refused with NOT_SUPPORTED.
 
 </details>
 

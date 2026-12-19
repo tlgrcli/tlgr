@@ -162,8 +162,8 @@ async def get(ctx: OpContext, req: GetReq) -> WebAppInfo:
         )
         info.button_request = {
             "text": getattr(button, "text", None),
-            "button_id": getattr(button, "button_id", None),
-            "peer_type": type(getattr(button, "peer_type", None)).__name__,
+            "button_id": _bots.button_field(button, "button_id"),
+            "peer_type": type(_bots.button_field(button, "peer_type")).__name__,
         }
     return info
 
@@ -255,8 +255,7 @@ async def open_app(ctx: OpContext, req: OpenReq) -> WebAppSession:
     if req.join_query_id:
         _bots.unsupported(
             "--join-query-id",
-            "messages.requestChatJoinWebView is absent from Telethon 1.44 and "
-            "hand-rolling it would mean guessing at an unpublished constructor id",
+            "messages.requestChatJoinWebView is not implemented in tlgr yet",
         )
     if req.bot is None:
         raise UsageError("name the bot that owns the app", field="bot")
@@ -401,7 +400,7 @@ SPEC_OPEN = OperationSpec(
     ),
     coverage_note=(
         "The app's manifest is `webapp get`; the attachment-menu install is "
-        "`bot attach toggle`. The guard-bot chat-join view needs layer 229 "
+        "`bot attach toggle`. The guard-bot chat-join view is not implemented "
         "and exits 13."
     ),
 )

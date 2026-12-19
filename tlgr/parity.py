@@ -15,7 +15,7 @@ Three rules keep it honest.
   waiver was a promise with a PR number on it; every one of those promises
   has been kept, so `parity_waivers.toml` now holds only ids this build
   genuinely cannot cover, each with a `kind` (`layer-gap`, `absent-method`,
-  `prohibited`, `not-applicable`) and the method that is missing. A waived id
+  `not-implemented`, `prohibited`, `not-applicable`) and the method that is missing. A waived id
   is still in the denominator; it is reported as uncovered-with-a-reason,
   never subtracted.
 * **An unknown id is a build failure.** An op that covers an id the catalog
@@ -71,7 +71,7 @@ class CatalogEntry:
 
 #: The only reasons a waiver may give. Anything else is a backlog entry
 #: wearing a waiver's clothes, and `tests/test_parity.py` refuses it.
-KINDS = ("layer-gap", "absent-method", "prohibited", "not-applicable")
+KINDS = ("layer-gap", "absent-method", "not-implemented", "prohibited", "not-applicable")
 
 
 @dataclass(frozen=True, slots=True)

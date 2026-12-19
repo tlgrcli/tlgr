@@ -8,7 +8,7 @@ message back into markup: `unparse` is lossy — it cannot express overlapping
 runs, custom emoji or a URL containing the delimiter it would have to escape —
 so tlgr sends the raw `text` plus `entities` and lets the consumer decide.
 
-*Spoilers are ours.* Telethon 1.44 drops `||x||` and `<tg-spoiler>` silently:
+*Spoilers are ours.* Telethon 1.46 drops `||x||` and `<tg-spoiler>` silently:
 the markers survive as literal text in markdown and vanish without an entity
 in HTML. Either way the user's intent is lost with no error, so the markers
 are lifted out here, before and after the parser runs.

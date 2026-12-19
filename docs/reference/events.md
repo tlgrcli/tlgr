@@ -97,7 +97,7 @@ tlgr events list [OPTIONS]
 
 | Flag | Type | Default | Meaning |
 |---|---|---|---|
-| `--available` | flag |  | Only types this build can actually receive (hides bot-only and layer-229). |
+| `--available` | flag |  | Only types this build can actually receive (hides bot-only and too-new ones). |
 | `--group` | message|read|presence|peer|member|dialog|story|collection|call|bot|stars|secret|account|sync |  | Only this family. |
 | `--raw` | flag |  | One row per raw TL update constructor instead of per type. |
 | `--search` | text |  | Substring match on type, constructor or summary. |

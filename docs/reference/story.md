@@ -519,7 +519,7 @@ Full: `contacts-users.user-stories`, `stories.album-stories`, `stories.channel-a
 
 Info about a peer's live story.
 
-Layer 227 exposes the live story itself but not its group call, so the call-side fields stay null and a warning says why.
+The schema exposes the live story itself but not its group call, so the call-side fields stay null and a warning says why.
 
 ```
 tlgr story live get [CHAT] [OPTIONS]
@@ -539,7 +539,7 @@ $ tlgr story live get @alice --json
 
 Partial: `livestory.streamer-info`, `stories.live-join`
 
-The live story is reported; its group call is not reachable from layer 227's storyItem, and joining a broadcast needs a media engine tlgr does not have.
+The live story is reported; its group call is not reachable from storyItem, and joining a broadcast needs a media engine tlgr does not have.
 
 </details>
 

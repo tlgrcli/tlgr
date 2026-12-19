@@ -146,7 +146,7 @@ class EventListReq(Request):
         bool,
         opt(
             "--available",
-            help="Only types this build can actually receive (hides bot-only and layer-229).",
+            help="Only types this build can actually receive (hides bot-only and too-new ones).",
         ),
     ] = False
     search: Annotated[
@@ -171,10 +171,10 @@ async def event_list(ctx: OpContext, req: EventListReq) -> Page[EventType]:
         sources = eventtypes.constructors_for(name)
         if req.raw:
             for source in sources:
-                if req.available and source in eventtypes.NEWER_THAN_LAYER_227:
+                if req.available and source in eventtypes.NEWER_THAN_TELETHON:
                     continue
                 row = _row(name, spec, (source,))
-                row.available = source not in eventtypes.NEWER_THAN_LAYER_227
+                row.available = source not in eventtypes.NEWER_THAN_TELETHON
                 rows.append(row)
         else:
             rows.append(_row(name, spec, sources))

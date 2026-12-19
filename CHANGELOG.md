@@ -9,6 +9,12 @@ codes documented in `AGENT.md` are the public API.
 
 ### Added
 
+- **`[daemon] catch_up_interval`: a periodic catch-up.** Off by default
+  (`0`). When set, each online account asks for missed updates (one
+  `getDifference`) every that many seconds, which bounds how late an update
+  missed on a flaky network can reach `watch`, webhooks and jobs. Values
+  below 30 are raised to 30.
+
 - **People by name: `contact alias set|list|remove`.** Save what the user
   calls someone (`tlgr contact alias set "Sara" @sara_a`), then use
   `name:Sara`, or a non-ASCII or multi-word name as is, anywhere a chat or
@@ -154,6 +160,22 @@ codes documented in `AGENT.md` are the public API.
   `job disable` also drops what the job had queued.
 
 ### Fixed
+
+- **Updates missed during a connection drop arrive right after the
+  reconnect.** The catch-up hook wrapped `client._handle_auto_reconnect`, but
+  Telethon's sender keeps the method it was given at construction, so the
+  hook never ran and missed messages waited up to 15 minutes for Telethon's
+  no-updates timer. It now wraps the callback the sender calls. The client
+  was also built with `connection_retries=None`, which Telethon reads as
+  retry forever once a second: the supervisor's backoff never ran, a drop
+  never showed as `degraded`, and a daemon started without network stayed
+  in `starting`. Telethon now retries once and then hands the outage to the
+  supervisor, which tears down the dead connection before reconnecting and
+  catches up. Stopping an account that never connected no longer overwrites
+  the session's saved update state with zeros (which made the next start
+  skip everything missed while down). The full dialog sweep now runs in the
+  background once the account is online, instead of holding a large account
+  in `starting` for minutes after every restart.
 
 - **`media storage clear --chat` stays inside the downloads directory.**
   `--chat /` or `--chat ../..` was joined onto the root and walked, deleting

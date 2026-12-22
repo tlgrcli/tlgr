@@ -29,6 +29,7 @@ from typing import Annotated, Any
 from tlgr.core.errors import (
     NotFoundError,
     PermissionError_,
+    TlgrError,
     UsageError,
 )
 from tlgr.core.pagination import PageKind, build_page
@@ -338,6 +339,15 @@ async def get(ctx: OpContext, req: GetReq) -> BotInfo:
 def _id_of(value: Any) -> int | None:
     identifier = getattr(value, "id", None)
     return int(identifier) if isinstance(identifier, int) else None
+
+
+def _profile_photo_id(full: Any, user: Any) -> int | None:
+    """The id of the photo a user (or bot) shows now, or None when it has none."""
+    photo_id = _id_of(getattr(full, "profile_photo", None))
+    if photo_id is None:
+        raw = getattr(getattr(user, "photo", None), "photo_id", None)
+        photo_id = int(raw) if isinstance(raw, int) else None
+    return photo_id or None
 
 
 def _app_settings(settings: Any) -> dict[str, Any] | None:
@@ -2940,22 +2950,20 @@ async def edit(ctx: OpContext, req: EditReq) -> BotEdited:
 
     photo_id: int | None = None
     if req.remove_photo:
-        full, _user = await _full(ctx, peer)
-        current = getattr(full, "profile_photo", None)
-        if current is not None:
+        # `photos.deletePhotos` only reaches the calling account's own photos, so
+        # it left a bot's photo in place and still reported success. The owner
+        # side is `photos.updateProfilePhoto` with `bot=` and an empty photo.
+        old_id = _profile_photo_id(*(await _full(ctx, peer)))
+        if old_id is None:
+            ctx.warn("the bot has no profile photo; nothing was removed")
+        else:
             from telethon.tl import types
 
-            await handle(
-                photos_fn.DeletePhotosRequest(
-                    id=[
-                        types.InputPhoto(
-                            id=int(getattr(current, "id", 0) or 0),
-                            access_hash=int(getattr(current, "access_hash", 0) or 0),
-                            file_reference=getattr(current, "file_reference", b"") or b"",
-                        )
-                    ]
+            await handle(photos_fn.UpdateProfilePhotoRequest(bot=bot, id=types.InputPhotoEmpty()))
+            if _profile_photo_id(*(await _full(ctx, peer))) == old_id:
+                raise TlgrError(
+                    f"the server accepted the request but the bot still has photo {old_id}"
                 )
-            )
     elif req.photo:
         import os
         from pathlib import Path

@@ -6740,6 +6740,17 @@ class FakeTelegramClient:
         return types.photos.Photo(photo=photo, users=[self.world.me])
 
     def _raw_UpdateProfilePhotoRequest(self, request: Any) -> Any:
+        if getattr(request, "bot", None) is not None:
+            # The owner side: only an empty photo (remove) is modelled.
+            uid = self._user_id_of(request.bot)
+            bot = self.world.users.get(uid)
+            if type(request.id).__name__ == "InputPhotoEmpty":
+                self.world.bots.setdefault(uid, {})["profile_photo"] = None
+                if bot is not None:
+                    bot.photo = types.UserProfilePhotoEmpty()
+            return types.photos.Photo(
+                photo=types.PhotoEmpty(id=0), users=[bot] if bot is not None else []
+            )
         wanted = int(getattr(request.id, "id", 0) or 0)
         photos = self.world.user_photos.setdefault(int(self.world.me.id), [])
         for photo in photos:

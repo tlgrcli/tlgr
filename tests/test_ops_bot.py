@@ -26,6 +26,7 @@ import pytest
 
 from tlgr.core.errors import (
     EXIT_AUTH,
+    EXIT_GENERIC,
     EXIT_INDETERMINATE,
     EXIT_NOT_FOUND,
     EXIT_PERMISSION,
@@ -1248,6 +1249,59 @@ class TestBotLifecycle:
         )
         assert edited["bot_id"] == HELPER
         assert bots.called("UploadProfilePhotoRequest")[0].bot is not None
+
+    async def test_removing_the_photo_clears_the_bots_photo_and_not_mine(
+        self, live_daemon, client, in_thread, bots
+    ):
+        from fake_telethon import make_photo
+        from telethon.tl import types
+
+        bots.bots[HELPER]["profile_photo"] = make_photo(7001)
+        bots.users[HELPER].photo = types.UserProfilePhoto(photo_id=7001, dc_id=2)
+        mine = make_photo(7002)
+        bots.user_photos[int(bots.me.id)] = [mine]
+
+        edited = await result(
+            client, in_thread, "bot.edit", {"bot": "@my_helper_bot", "remove_photo": True}
+        )
+
+        assert edited["bot_id"] == HELPER
+        request = bots.called("UpdateProfilePhotoRequest")[0]
+        assert request.bot is not None
+        assert isinstance(request.id, types.InputPhotoEmpty)
+        assert not bots.called("DeletePhotosRequest")
+        assert bots.bots[HELPER]["profile_photo"] is None
+        assert isinstance(bots.users[HELPER].photo, types.UserProfilePhotoEmpty)
+        assert bots.user_photos[int(bots.me.id)] == [mine]
+
+    async def test_a_removal_that_changes_nothing_is_not_reported_as_success(
+        self, live_daemon, client, in_thread, bots
+    ):
+        from fake_telethon import make_photo
+        from telethon.tl import types
+
+        bots.bots[HELPER]["profile_photo"] = make_photo(7001)
+        bots.raw["UpdateProfilePhotoRequest"] = types.photos.Photo(
+            photo=types.PhotoEmpty(id=0), users=[]
+        )
+
+        error = await fails(
+            client, in_thread, "bot.edit", {"bot": "@my_helper_bot", "remove_photo": True}
+        )
+
+        assert error.exit_code == EXIT_GENERIC
+        assert "7001" in str(error)
+
+    async def test_removing_a_photo_the_bot_does_not_have_sends_nothing(
+        self, live_daemon, client, in_thread, bots
+    ):
+        envelope = await call(
+            client, in_thread, "bot.edit", {"bot": "@my_helper_bot", "remove_photo": True}
+        )
+
+        assert envelope["result"]["bot_id"] == HELPER
+        assert not bots.called("UpdateProfilePhotoRequest")
+        assert any("no profile photo" in w for w in envelope["meta"]["warnings"])
 
     async def test_username_check_reports_availability(self, live_daemon, client, in_thread, bots):
         bots.taken_usernames.add("busy_bot")

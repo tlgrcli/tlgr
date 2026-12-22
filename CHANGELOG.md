@@ -207,6 +207,13 @@ codes documented in `AGENT.md` are the public API.
 
 ### Fixed
 
+- **`bot edit --remove-photo` removes the bot's photo.** It sent
+  `photos.deletePhotos`, which only reaches the calling account's own photos,
+  so the bot kept its photo and the command still reported success. It now
+  sends `photos.updateProfilePhoto` with `bot=` and an empty photo, reads the
+  bot back, and fails (exit 1) if the same photo is still there. A bot with no
+  photo gets a warning and no request. (#76)
+
 - **`API_ID_INVALID` and `API_ID_PUBLISHED_FLOOD` name the fix.** Both used
   to exit 1 with no hint. They are now `CONFIG_ERROR` (exit 10) and point at
   `tlgr auth api get` / `tlgr auth api set`.

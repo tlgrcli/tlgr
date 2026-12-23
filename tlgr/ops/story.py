@@ -218,7 +218,12 @@ class AreaOptions(PrivacyOptions):
 
     areas: Annotated[
         str | None,
-        opt("--areas", metavar="PATH", help="Media areas as the JSON `--areas-out` writes."),
+        opt(
+            "--areas",
+            metavar="PATH",
+            kind="path",
+            help="Media areas as the JSON `--areas-out` writes.",
+        ),
     ] = None
     area_geo: Annotated[
         list[str],

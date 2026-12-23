@@ -8,6 +8,7 @@ about whichever operation happens to use a shape today.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Annotated, Literal
 
 import click
@@ -44,6 +45,7 @@ class EveryShapeReq(Request):
     who: Annotated[PeerRef | None, opt("--who", kind="user")] = None
     msg: Annotated[int | None, opt("--msg", kind="msg_id")] = None
     payload: Annotated[str | None, opt("--entities", kind="json")] = None
+    out: Annotated[str | None, opt("--out", kind="path")] = None
     token: Annotated[str | None, opt("--token", secret=True, envvar="TLGR_TEST_TOKEN")] = None
     hidden_flag: Annotated[bool, opt("--legacy", hidden=True)] = False
 
@@ -184,6 +186,23 @@ class TestParsing:
     def test_repeated_file_flags(self, command, runner):
         invoke(command, ["@alice", "--file", "one.jpg", "--file", "two.jpg"], runner)
         assert CAPTURED["request"].files == ["one.jpg", "two.jpg"]
+
+    @pytest.mark.parametrize(
+        ("typed", "sent"),
+        [("a/b.jpg", "{cwd}/a/b.jpg"), ("../b.jpg", "{parent}/b.jpg"), ("~/b.jpg", "{home}/b.jpg")]
+        + [
+            (v, v) for v in ("/abs/b.jpg", "-", "https://example.com/b.jpg", '{"a": 1}', "@kb.json")
+        ],
+    )
+    def test_a_path_is_resolved_where_the_caller_is(
+        self, command, runner, monkeypatch, tmp_path, typed, sent
+    ):
+        """The daemon opens the file, and its working directory is not the caller's."""
+        monkeypatch.chdir(tmp_path)
+        assert invoke(command, ["@alice", "--out", typed], runner).exit_code == 0
+        for name, path in (("cwd", tmp_path), ("parent", tmp_path.parent), ("home", Path.home())):
+            sent = sent.replace(f"{{{name}}}", str(path))
+        assert CAPTURED["request"].out == sent
 
     def test_duration_is_seconds(self, command, runner):
         invoke(command, ["@alice", "--until", "2h"], runner)

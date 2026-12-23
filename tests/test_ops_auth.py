@@ -1360,6 +1360,30 @@ class TestPassport:
         assert classify(caught.value).exit_code == EXIT_USAGE
 
 
+async def test_a_session_string_survives_the_path_argument(
+    live_daemon, client, in_thread, monkeypatch
+):
+    """`account import` takes a file or, with `--string`, the session itself."""
+    from telethon.crypto import AuthKey
+    from telethon.sessions import SQLiteSession, StringSession
+
+    from tlgr.cli.gen import request_from_params
+    from tlgr.registry import get
+
+    monkeypatch.setenv("TLGR_API_HASH", "0" * 32)
+    source = StringSession()
+    source.set_dc(2, "149.154.167.51", 443)
+    source.auth_key = AuthKey(bytes(range(256)))
+    request = request_from_params(
+        get("account.import"),
+        {"source": source.save(), "string": True, "alias": "second", "api_id": 12345},
+    )
+    await in_thread(client.op, "account.import", request)
+    imported = SQLiteSession(str(live_daemon.paths.session("second")))
+    imported.close()
+    assert imported.auth_key.key == source.auth_key.key
+
+
 # ---------------------------------------------------------------------------
 # What AGENT.md and the README promised
 # ---------------------------------------------------------------------------

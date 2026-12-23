@@ -11,6 +11,7 @@ network is the daemon's business (§4.3, §6.6).
 from __future__ import annotations
 
 import json
+import os
 import sys
 from typing import Any
 
@@ -150,14 +151,20 @@ class JsonParam(click.ParamType):
 
 
 class PathParam(click.Path):
-    """A filesystem path where `-` keeps its stdin/stdout meaning."""
+    """A filesystem path where `-` keeps its stdin/stdout meaning.
+
+    Made absolute here, because the daemon that opens the file has a working
+    directory of its own.
+    """
 
     name = "path"
 
     def convert(self, value: Any, param: Any, ctx: Any) -> Any:
-        if value == "-":
-            return "-"
-        return super().convert(value, param, ctx)
+        # Not paths: an option left at "", a URL Telegram fetches, and the inline
+        # JSON or `@file` that `--keyboard` and its like also take.
+        if value in ("", "-") or "://" in value or value.lstrip().startswith(tuple('@{["')):
+            return value
+        return super().convert(os.path.abspath(os.path.expanduser(value)), param, ctx)
 
 
 class ParseModeParam(click.Choice):

@@ -447,8 +447,9 @@ async def import_session(ctx: OpContext, req: ImportReq) -> AccountState:
     destination = manager.paths.session_file(alias)
     try:
         if req.string or req.source == "-":
-            text = (sys.stdin.read() if req.source == "-" else req.source).strip()
-            source = StringSession(text)
+            # The CLI made SOURCE an absolute path; a session string has no slash.
+            text = sys.stdin.read() if req.source == "-" else req.source.rpartition("/")[2]
+            source = StringSession(text.strip())
             target = SQLiteSession(str(manager.paths.session(alias)))
             target.set_dc(source.dc_id, source.server_address, source.port)
             target.auth_key = source.auth_key

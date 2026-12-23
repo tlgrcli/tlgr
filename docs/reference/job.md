@@ -304,7 +304,7 @@ tlgr job test <NAME> [OPTIONS]
 |---|---|---|---|
 | `--chat` | chat |  | Restrict the replay. |
 | `--event` | text |  | Synthesise an event of this type instead. |
-| `--from-file` | text |  | Feed envelopes from NDJSON. |
+| `--from-file` | path |  | Feed envelopes from NDJSON. |
 | `--run-actions` | flag |  | Actually execute the actions instead of reporting them. |
 | `--since` | int |  | Replay buffered events from this seq. |
 

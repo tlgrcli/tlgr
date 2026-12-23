@@ -357,15 +357,41 @@ class TestListAndSearch:
     async def test_all_walks_every_page_inside_the_daemon(
         self, live_daemon, client, in_thread, history
     ):
-        client._ready = True
         frames = await in_thread(
             lambda: list(
-                client.op_stream("message.list", {"chat": "@alice"}, account="work", limit=2)
+                client.op_stream(
+                    "message.list", {"chat": "@alice"}, account="work", limit=2, fetch_all=True
+                )
             )
         )
         kinds = [frame["type"] for frame in frames]
         assert kinds[0] == "meta" and kinds[-1] == "end"
         assert frames[-1]["ok"] is True
+        assert [f["data"]["id"] for f in frames if f["type"] == "item"] == [105, 104, 103, 102, 101]
+
+    @pytest.mark.parametrize(
+        ("op", "request_"),
+        [
+            ("message.search", {"chat": "@alice", "query": "message"}),
+            ("search.global", {"query": "message"}),
+        ],
+    )
+    async def test_all_walks_the_searches_too(
+        self, live_daemon, client, in_thread, history, op, request_
+    ):
+        found = await result(client, in_thread, op, request_, limit=2, fetch_all=True)
+        assert [item["id"] for item in found] == [105, 104, 103, 102, 101]
+
+    async def test_all_keeps_after_id_on_every_page(self, live_daemon, client, in_thread, history):
+        request = {"chat": "@alice", "after_id": 102}
+        found = await result(client, in_thread, "message.list", request, limit=2, fetch_all=True)
+        assert [item["id"] for item in found] == [105, 104, 103]
+
+    async def test_all_stops_when_a_page_repeats(self, live_daemon, client, in_thread, history):
+        """`message search --ids` ignores the cursor, so its next page is the same one."""
+        request = {"chat": "@alice", "ids": ["101", "102"]}
+        found = await result(client, in_thread, "message.search", request, limit=2, fetch_all=True)
+        assert [item["id"] for item in found] == [101, 102]
 
 
 class TestGet:

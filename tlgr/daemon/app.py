@@ -27,6 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import msgspec
 from aiohttp import web
 
 from tlgr import __version__
@@ -54,6 +55,7 @@ from tlgr.daemon.sessions import SessionManager
 from tlgr.daemon.stream import NdjsonResponse, walk_pages
 from tlgr.daemon.transfers import TransferStore
 from tlgr.daemon.webhook import WebhookPusher
+from tlgr.models.page import Page
 from tlgr.version import HEADER_PROTOCOL, HEADER_TOKEN, MIN_DAEMON_PROTOCOL, PROTOCOL
 
 log = logging.getLogger("tlgr.daemon")
@@ -874,6 +876,9 @@ async def _handle_op_stream(
             count = await walk_pages(
                 result, stream, limiter=context.limiter, rate_class=spec.rate_class
             )
+        elif op_request.all and isinstance(result, Page) and not spec.mutating:
+            # A mutating list is left at one page: `search.post` can spend Stars.
+            count = await walk_pages(_every_page(daemon, op_request, result), stream)
         else:
             count = await _stream_result(stream, result)
     except asyncio.CancelledError:
@@ -893,6 +898,25 @@ async def _handle_op_stream(
         # knows to reconnect (and resume with `--since`) rather than stop.
         end["reason"] = "shutdown"
     return await stream.end(**end, elapsed_ms=int((time.monotonic() - started) * 1000))
+
+
+async def _every_page(daemon: Daemon, op_request: Any, page: Page[Any]) -> Any:
+    """Yield *page*, then every page after it, for an `--all` walk.
+
+    Each page is an `execute` of its own, so it takes the account's limiter
+    and has its own timeout. The walk stops at a page equal to the one before:
+    some operations answer the same rows whatever cursor they are given. Empty
+    pages do not count, because a local filter can leave several in a row.
+    """
+    while True:
+        yield page
+        if not page.has_more or not page.next_cursor:
+            return
+        op_request = msgspec.structs.replace(op_request, cursor=page.next_cursor)
+        previous = page.items
+        _, _, page = await dispatch_module.execute(daemon, op_request)
+        if page.items and page.items == previous:
+            return
 
 
 async def _until_shutdown(daemon: Daemon, frames: Any) -> Any:

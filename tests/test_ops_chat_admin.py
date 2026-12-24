@@ -1143,6 +1143,15 @@ class TestTopics:
         )
         assert [row["id"] for row in envelope["result"]] == [314]
 
+    async def test_all_goes_on_past_pages_the_filter_emptied(
+        self, live_daemon, client, in_thread, forum
+    ):
+        """Two empty pages in a row are equal, and are not the end of the list."""
+        forum.add_topic(GROUP_ID, 400, "Old", closed=True)
+        request = {"chat": str(GROUP_ID), "closed": True}
+        rows = await result(client, in_thread, "chat.topic.list", request, limit=1, fetch_all=True)
+        assert [row["id"] for row in rows] == [400]
+
     async def test_a_chat_that_is_not_a_forum_says_so(
         self, live_daemon, client, in_thread, admin_world
     ):

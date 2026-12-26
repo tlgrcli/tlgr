@@ -25,6 +25,7 @@ password, token and api_hash arrives through `--x-env`, `--x-stdin` or
 from __future__ import annotations
 
 import contextlib
+import os
 import shutil
 from datetime import timedelta
 from typing import Annotated, Any
@@ -447,8 +448,8 @@ async def import_session(ctx: OpContext, req: ImportReq) -> AccountState:
     destination = manager.paths.session_file(alias)
     try:
         if req.string or req.source == "-":
-            # The CLI made SOURCE an absolute path; a session string has no slash.
-            text = sys.stdin.read() if req.source == "-" else req.source.rpartition("/")[2]
+            # The CLI made SOURCE an absolute path; a session string has no separator.
+            text = sys.stdin.read() if req.source == "-" else os.path.basename(req.source)
             source = StringSession(text.strip())
             target = SQLiteSession(str(manager.paths.session(alias)))
             target.set_dc(source.dc_id, source.server_address, source.port)

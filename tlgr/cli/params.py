@@ -160,11 +160,15 @@ class PathParam(click.Path):
     name = "path"
 
     def convert(self, value: Any, param: Any, ctx: Any) -> Any:
-        # Not paths: an option left at "", a URL Telegram fetches, and the inline
-        # JSON or `@file` that `--keyboard` and its like also take.
-        if value in ("", "-") or "://" in value or value.lstrip().startswith(tuple('@{["')):
+        if value in ("", "-"):
             return value
-        return super().convert(os.path.abspath(os.path.expanduser(value)), param, ctx)
+        path = os.path.abspath(os.path.expanduser(value))
+        # Not paths, unless a file has that very name: a URL Telegram fetches, and the
+        # inline JSON or `@file` that `--keyboard` and its like also take.
+        inline = "://" in value or value.lstrip().startswith(tuple('@{["'))
+        if inline and not os.path.lexists(path):
+            return value
+        return super().convert(path, param, ctx)
 
 
 class ParseModeParam(click.Choice):

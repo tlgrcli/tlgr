@@ -204,6 +204,15 @@ class TestParsing:
             sent = sent.replace(f"{{{name}}}", str(path))
         assert CAPTURED["request"].out == sent
 
+    @pytest.mark.parametrize("name", ["[photo].jpg", "@list.csv", '{"a": 1}'])
+    def test_a_file_named_like_inline_json_is_still_a_path(
+        self, command, runner, monkeypatch, tmp_path, name
+    ):
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / name).touch()
+        assert invoke(command, ["@alice", "--out", name], runner).exit_code == 0
+        assert CAPTURED["request"].out == str(tmp_path / name)
+
     def test_duration_is_seconds(self, command, runner):
         invoke(command, ["@alice", "--until", "2h"], runner)
         assert CAPTURED["request"].until == 7200

@@ -207,6 +207,11 @@ codes documented in `AGENT.md` are the public API.
 
 ### Fixed
 
+- **`--reverse` works with `--since` and `--until`.** `message list` and
+  `message search` started at the oldest message of the chat and then dropped
+  everything before `--since`, so the first page was usually empty. With
+  `--until`, `message list` started at that date instead of stopping there.
+
 - **`bot edit --remove-photo` removes the bot's photo.** It sent
   `photos.deletePhotos`, which only reaches the calling account's own photos,
   so the bot kept its photo and the command still reported success. It now

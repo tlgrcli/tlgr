@@ -157,6 +157,28 @@ async def _fetch(
     return out
 
 
+async def _bound_by_id(
+    ctx: OpContext, peer: Any, kwargs: dict[str, Any], *, since: str | None, until: str | None
+) -> None:
+    """The date window of a `--reverse` read, as id bounds.
+
+    Telethon has no lower date, and with `reverse` its `offset_date` means
+    "after this", so a date cannot say where an oldest-first read starts or ends.
+    """
+
+    async def last_before(when: str) -> int:
+        async for raw in _client(ctx).iter_messages(peer, limit=1, offset_date=parse_dt(when)):
+            return int(raw.id)
+        return 0
+
+    if since:
+        kwargs["min_id"] = max(kwargs.get("min_id") or 0, await last_before(since))
+    if until:
+        # `max_id` is exclusive.
+        ceiling = await last_before(until) + 1
+        kwargs["max_id"] = min(kwargs.get("max_id") or ceiling, ceiling)
+
+
 async def _scheduled_raw(ctx: OpContext, peer: Any, *, ids: list[int] | None = None) -> list[Any]:
     """The scheduled drawer, read with the requests that actually serve it.
 
@@ -872,11 +894,15 @@ async def list_messages(ctx: OpContext, req: ListReq) -> Page[Message]:
         kwargs["reply_to"] = req.topic
     if req.type:
         kwargs["filter"] = _filter(req.type)
-    when = req.date or req.until
+    when = req.date or (None if req.reverse else req.until)
     if when:
         kwargs["offset_date"] = parse_dt(when)
     if req.unread:
         kwargs["min_id"] = await _read_inbox_max(ctx, peer)
+    if req.reverse:
+        # `--date` says where to start; a `min_id` would win over it.
+        since = None if req.date else req.since
+        await _bound_by_id(ctx, peer, kwargs, since=since, until=req.until)
     if req.saved_peer is not None:
         # Saved Messages keeps one sub-dialog per origin; Telethon reaches it
         # through the same reply_to slot the forum topics use.
@@ -1119,12 +1145,14 @@ async def search(ctx: OpContext, req: SearchReq) -> Page[Message]:
         kwargs["from_user"] = await _send.resolve(ctx, req.from_user)
     if req.type:
         kwargs["filter"] = _filter(req.type)
-    if req.until:
+    if req.until and not req.reverse:
         kwargs["offset_date"] = parse_dt(req.until)
     if req.min_id is not None:
         kwargs["min_id"] = req.min_id
     if req.max_id is not None:
         kwargs["max_id"] = req.max_id
+    if req.reverse:
+        await _bound_by_id(ctx, peer, kwargs, since=req.since, until=req.until)
     if req.topic is not None:
         kwargs["reply_to"] = req.topic
     if req.ids:

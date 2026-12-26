@@ -237,7 +237,7 @@ tlgr media edit <CHAT> <MSG_ID> [OPTIONS]
 |---|---|---|---|
 | `--caption` | text |  | New caption; `-` reads stdin. |
 | `--caption-above/--caption-below` | flag |  | Move the caption above or below the media. |
-| `--cover` | text |  | Change the video cover. |
+| `--cover` | path |  | Change the video cover. |
 | `--entities` | json |  | Explicit entities. |
 | `--file` | path |  | Replace with a new upload. |
 | `--file-id` | text |  | Replace with media already on Telegram. |
@@ -776,7 +776,7 @@ tlgr media upload <CHAT> [PATH]... [OPTIONS]
 | `--caption-file` | path |  | Caption from a file. |
 | `--clear-draft/--no-clear-draft` | flag | `True` | Clear the chat draft on success. |
 | `--connections` | int | `4` | Parallel part uploaders. |
-| `--cover` | text |  | Video cover photo. |
+| `--cover` | path |  | Video cover photo. |
 | `--dedupe` | flag |  | Ask the server for the file by hash and skip the upload. |
 | `--dice` | text |  | Send an animated dice instead of a file. |
 | `--duration` | duration |  | Explicit duration. |

@@ -295,7 +295,7 @@ class SendReq(_send.SendOptions, kw_only=True):
     ] = None
     file: Annotated[
         list[str],
-        opt("--file", metavar="PATH", help="Attach a file; repeat for an album."),
+        opt("--file", metavar="PATH", kind="path", help="Attach a file; repeat for an album."),
     ] = []
     caption: Annotated[str | None, opt("--caption", help="Caption for the attached media.")] = None
     caption_above: Annotated[bool, opt("--caption-above", help="invert_media.")] = False

@@ -869,7 +869,7 @@ tlgr message send <CHAT> [TEXT] [OPTIONS]
 | `--direct-to` | user |  | Answer in a monoforum topic. |
 | `--effect` | text |  | Animated message effect (private chats). |
 | `--entities` | json |  | Explicit entity vector (UTF-16). |
-| `--file` | text |  | Attach a file; repeat for an album. |
+| `--file` | path |  | Attach a file; repeat for an album. |
 | `--filename` | text |  | Filename for --as-file/stdin. |
 | `--gif` | text |  | Send a GIF/animation. |
 | `--invert-media` | flag |  | Alias of --preview-above/--caption-above. |

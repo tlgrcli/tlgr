@@ -34,6 +34,7 @@ import hashlib
 import logging
 import os
 import time
+import weakref
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -49,6 +50,7 @@ __all__ = [
     "TransferSlots",
     "UploadPlan",
     "download",
+    "part_lock",
     "part_size_for",
     "upload",
 ]
@@ -123,6 +125,18 @@ class DownloadPlan:
     @property
     def part_file(self) -> Path:
         return self.target.with_suffix(self.target.suffix + ".part")
+
+
+_part_locks: weakref.WeakValueDictionary[Path, asyncio.Lock] = weakref.WeakValueDictionary()
+
+
+def part_lock(target: Path) -> asyncio.Lock:
+    """The lock that makes one download at a time write *target*'s `.part`.
+
+    Two downloads of one target would both append to that file. Every client's
+    downloads run in the daemon, so a lock in this process covers them all.
+    """
+    return _part_locks.setdefault(DownloadPlan(target).part_file.resolve(), asyncio.Lock())
 
 
 class _Throttle:

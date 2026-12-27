@@ -207,6 +207,13 @@ codes documented in `AGENT.md` are the public API.
 
 ### Fixed
 
+- **Two downloads to the same path no longer corrupt the file.** Both appended
+  to one `<target>.part`: the first call reported success for a file that then
+  kept growing with the other call's bytes, and the second failed with
+  `No such file or directory`. A second message download now takes the
+  next free name (`cat (2).jpg`), or waits for the first with `--overwrite`;
+  other downloads wait for the first.
+
 - **`bot edit --remove-photo` removes the bot's photo.** It sent
   `photos.deletePhotos`, which only reaches the calling account's own photos,
   so the bot kept its photo and the command still reported success. It now

@@ -136,7 +136,7 @@ class DaemonContext:
         """
         from pathlib import Path
 
-        from tlgr.daemon.files import DownloadPlan, download
+        from tlgr.daemon.files import DownloadPlan, download, part_lock
 
         plan = DownloadPlan(
             target=Path(target),
@@ -149,9 +149,18 @@ class DaemonContext:
             connections=connections,
         )
         slots = getattr(self.daemon, "transfer_slots", None)
-        return await download(
-            self.client, location, plan, slots=slots, progress=progress, refresh=refresh
-        )
+        async with part_lock(plan.target):
+            return await download(
+                self.client, location, plan, slots=slots, progress=progress, refresh=refresh
+            )
+
+    def is_downloading(self, target: Any) -> bool:
+        """Whether a running download will end up at *target*."""
+        from pathlib import Path
+
+        from tlgr.daemon.files import part_lock
+
+        return part_lock(Path(target)).locked()
 
     def mark_already(self) -> None:
         """Record that the world already looked the way the caller asked for."""

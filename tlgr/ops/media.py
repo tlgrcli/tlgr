@@ -152,14 +152,18 @@ def _fill_template(template: str, *, date: str, message_id: int, name: str) -> s
         ) from exc
 
 
-def _unique(target: Path) -> Path:
-    """`cat.jpg` → `cat (2).jpg` rather than an overwrite."""
-    if not target.exists():
+def _unique(ctx: OpContext, target: Path) -> Path:
+    """`cat.jpg` → `cat (2).jpg` rather than an overwrite.
+
+    A name that a running download is about to take counts as taken.
+    """
+    busy = getattr(ctx, "is_downloading", lambda path: False)
+    if not (target.exists() or busy(target)):
         return target
     stem, suffix = target.stem, target.suffix
     for index in range(2, 1000):
         candidate = target.with_name(f"{stem} ({index}){suffix}")
-        if not candidate.exists():
+        if not (candidate.exists() or busy(candidate)):
             return candidate
     return target
 
@@ -1221,7 +1225,7 @@ async def _download_one(
             skipped=True,
         )
     if not req.overwrite:
-        target = _unique(target)
+        target = _unique(ctx, target)
 
     offset, limit = _byte_range(req.range)
     peer_ref = getattr(message, "peer_id", None)

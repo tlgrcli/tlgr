@@ -10,6 +10,7 @@ bytes exists, not that a request object looked plausible.
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -232,6 +233,51 @@ class TestDownload:
             },
         )
         assert second["result"]["items"][0]["skipped"] is True
+
+    @pytest.mark.parametrize("overwrite", [False, True])
+    async def test_two_downloads_to_one_path_do_not_mix(
+        self, live_daemon, client, in_thread, media, tmp_path, monkeypatch, overwrite
+    ):
+        """Both used to append to the same `.part` file."""
+        from fake_telethon import FakeTelegramClient
+
+        serve = FakeTelegramClient.iter_download
+
+        async def slowly(self, *args, **kwargs):
+            async for chunk in serve(self, *args, **kwargs):
+                await asyncio.sleep(0.01)
+                yield chunk
+
+        monkeypatch.setattr(FakeTelegramClient, "iter_download", slowly)
+        media.file_bytes[VIDEO_ID] = b"v" * 4096 * 20
+        media.file_bytes[VOICE_ID] = b"o" * 4096 * 20
+        target = tmp_path / "out.bin"
+
+        async def fetch(msg_id: str) -> Path:
+            page = await call(
+                client,
+                in_thread,
+                "media.download",
+                {
+                    "chat": "@alice",
+                    "msg_id": [msg_id],
+                    "out": str(target),
+                    "overwrite": overwrite,
+                    "part_size": 4,
+                },
+            )
+            return Path(page["result"]["items"][0]["path"])
+
+        video, voice = await asyncio.gather(fetch("102"), fetch("103"))
+
+        whole = [media.file_bytes[VIDEO_ID], media.file_bytes[VOICE_ID]]
+        if overwrite:
+            assert video == voice == target
+            assert target.read_bytes() in whole
+        else:
+            assert {video, voice} == {target, tmp_path / "out (2).bin"}
+            assert [video.read_bytes(), voice.read_bytes()] == whole
+        assert not list(tmp_path.glob("*.part"))
 
     async def test_a_protected_chat_needs_the_flag(
         self, live_daemon, client, in_thread, peers, tmp_path

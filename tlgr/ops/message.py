@@ -838,8 +838,6 @@ async def _history_state(
         return dict(state)
     if req.around is not None:
         return {"offset_id": req.around, "add_offset": -(limit // 2)}
-    if req.after_id is not None:
-        return {"offset_id": 0, "add_offset": 0, "min_id": req.after_id}
     return {"offset_id": req.before_id or 0, "add_offset": 0}
 
 
@@ -866,8 +864,8 @@ async def list_messages(ctx: OpContext, req: ListReq) -> Page[Message]:
         "add_offset": int(offsets.get("add_offset", 0)),
         "reverse": req.reverse,
     }
-    if offsets.get("min_id"):
-        kwargs["min_id"] = int(offsets["min_id"])
+    if req.after_id is not None:
+        kwargs["min_id"] = req.after_id
     if req.topic is not None:
         kwargs["reply_to"] = req.topic
     if req.type:

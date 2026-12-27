@@ -207,6 +207,14 @@ codes documented in `AGENT.md` are the public API.
 
 ### Fixed
 
+- **`--all` walks every page.** Outside `chat list` and `contact blocked
+  list` it returned the first page only, for example in `message list`,
+  `message search` and `search global`. The daemon now runs the operation again
+  from each cursor, one rate-limited request at a time, and `--limit` is the
+  page size. `search post` can spend Stars, so it still reads one page. So do
+  the lists that answer `has_more` without a cursor, such as `draft list`.
+  `message list --after-id` now also holds from the second page on.
+
 - **`bot edit --remove-photo` removes the bot's photo.** It sent
   `photos.deletePhotos`, which only reaches the calling account's own photos,
   so the bot kept its photo and the command still reported success. It now

@@ -968,6 +968,10 @@ jobs:
 
 tlgr runs on your machine and has no telemetry; it only talks to Telegram, and to a webhook or proxy if you configure one. See [PRIVACY.md](PRIVACY.md).
 
+## Hosting
+
+[Hosted on CubePath](https://cubepath.com/?utm_source=open-source&utm_medium=referral&utm_campaign=hosted-on-cubepath)
+
 ## License
 
 See [LICENSE](LICENSE) for license details.

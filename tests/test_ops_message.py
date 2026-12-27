@@ -346,6 +346,31 @@ class TestListAndSearch:
         page = await call(client, in_thread, "message.list", request)
         assert [item["id"] for item in page["result"]] == expected
 
+    @pytest.mark.parametrize("op", ["message.list", "message.search"])
+    async def test_reverse_reads_a_relative_since_once(
+        self, live_daemon, client, in_thread, peers, monkeypatch, op
+    ):
+        from datetime import datetime, timedelta, timezone
+
+        from tlgr.ops import message
+
+        start = datetime(2026, 1, 3, tzinfo=timezone.utc)
+        for n in range(4):
+            date = start + timedelta(minutes=n)
+            peers.add_message(ALICE, f"message {n}", message_id=100 + n, date=date)
+        clock = iter(start + timedelta(minutes=2 * n) for n in range(100))
+        real = message.parse_dt
+        # every reading of `-1h` happens two minutes after the previous one
+        monkeypatch.setattr(
+            message,
+            "parse_dt",
+            lambda t: real(t, now=next(clock) + timedelta(hours=1)) if t else None,
+        )
+        request = {"chat": "@alice", "reverse": True, "since": "-1h"}
+        page = await call(client, in_thread, op, request, limit=2)
+        assert [item["id"] for item in page["result"]] == [100, 101]
+        assert page["page"]["next_cursor"]
+
     async def test_a_cursor_continues_where_the_page_stopped(
         self, live_daemon, client, in_thread, history
     ):

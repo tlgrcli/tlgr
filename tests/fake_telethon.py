@@ -4837,8 +4837,12 @@ class FakeTelegramClient:
             history = [m for m in history if m.id > min_id]
         if max_id:
             history = [m for m in history if m.id < max_id]
-        if offset_date is not None:
-            history = [m for m in history if m.date and m.date <= offset_date]
+        # `reverse` turns `min_id` into the `offset_id`, and an id wins over the date.
+        if offset_date is not None and not (reverse and (offset_id or min_id)):
+            # `reverse` turns the meaning round, as Telethon documents.
+            history = [
+                m for m in history if (m.date > offset_date if reverse else m.date < offset_date)
+            ]
 
         ordered = history if reverse else list(reversed(history))
         if offset_id:

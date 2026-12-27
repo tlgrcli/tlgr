@@ -297,6 +297,80 @@ class TestListAndSearch:
         page = await call(client, in_thread, "message.list", {"chat": "@alice", "reverse": True})
         assert [item["id"] for item in page["result"]] == [101, 102, 103, 104, 105]
 
+    @pytest.mark.parametrize("op", ["message.list", "message.search"])
+    @pytest.mark.parametrize(
+        ("window", "expected"),
+        [
+            ({"since": "2026-01-03T00:00:00Z"}, [103, 104, 105]),
+            ({"until": "2026-01-03T00:00:00Z"}, [101, 102]),
+            ({"since": "2026-01-02T00:00:00Z", "until": "2026-01-04T00:00:00Z"}, [102, 103]),
+            ({"since": "2027-01-01T00:00:00Z"}, []),
+            ({"until": "2025-01-01T00:00:00Z"}, []),
+        ],
+    )
+    async def test_reverse_starts_at_since_and_stops_at_until(
+        self, live_daemon, client, in_thread, peers, op, window, expected
+    ):
+        from datetime import datetime, timezone
+
+        for day in range(1, 6):
+            date = datetime(2026, 1, day, tzinfo=timezone.utc)
+            peers.add_message(ALICE, f"message {day}", message_id=100 + day, date=date)
+        request = {"chat": "@alice", "reverse": True, **window}
+        walked: list[int] = []
+        cursor = None
+        while True:
+            page = await call(client, in_thread, op, request, limit=2, cursor=cursor)
+            walked += [item["id"] for item in page["result"]]
+            cursor = page["page"]["next_cursor"]
+            if not cursor:
+                break
+        assert walked == expected
+
+    @pytest.mark.parametrize(
+        ("window", "expected"),
+        [
+            ({"since": "2026-01-02T00:00:00Z"}, [104, 105]),
+            ({"until": "2026-01-05T00:00:00Z"}, [104]),
+        ],
+    )
+    async def test_reverse_still_starts_at_date(
+        self, live_daemon, client, in_thread, peers, window, expected
+    ):
+        from datetime import datetime, timezone
+
+        for day in range(1, 6):
+            date = datetime(2026, 1, day, tzinfo=timezone.utc)
+            peers.add_message(ALICE, f"message {day}", message_id=100 + day, date=date)
+        request = {"chat": "@alice", "reverse": True, "date": "2026-01-03T12:00:00Z", **window}
+        page = await call(client, in_thread, "message.list", request)
+        assert [item["id"] for item in page["result"]] == expected
+
+    @pytest.mark.parametrize("op", ["message.list", "message.search"])
+    async def test_reverse_reads_a_relative_since_once(
+        self, live_daemon, client, in_thread, peers, monkeypatch, op
+    ):
+        from datetime import datetime, timedelta, timezone
+
+        from tlgr.ops import message
+
+        start = datetime(2026, 1, 3, tzinfo=timezone.utc)
+        for n in range(4):
+            date = start + timedelta(minutes=n)
+            peers.add_message(ALICE, f"message {n}", message_id=100 + n, date=date)
+        clock = iter(start + timedelta(minutes=2 * n) for n in range(100))
+        real = message.parse_dt
+        # every reading of `-1h` happens two minutes after the previous one
+        monkeypatch.setattr(
+            message,
+            "parse_dt",
+            lambda t: real(t, now=next(clock) + timedelta(hours=1)) if t else None,
+        )
+        request = {"chat": "@alice", "reverse": True, "since": "-1h"}
+        page = await call(client, in_thread, op, request, limit=2)
+        assert [item["id"] for item in page["result"]] == [100, 101]
+        assert page["page"]["next_cursor"]
+
     async def test_a_cursor_continues_where_the_page_stopped(
         self, live_daemon, client, in_thread, history
     ):

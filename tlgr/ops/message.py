@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from datetime import datetime
 from typing import Annotated, Any
 
 from tlgr.core.errors import (
@@ -155,6 +156,33 @@ async def _fetch(
             continue
         out.append(message_to_model(raw, chat_id=chat_id))
     return out
+
+
+async def _bound_by_id(
+    ctx: OpContext,
+    peer: Any,
+    kwargs: dict[str, Any],
+    *,
+    since: datetime | None,
+    until: datetime | None,
+) -> None:
+    """The date window of a `--reverse` read, as id bounds.
+
+    Telethon has no lower date, and with `reverse` its `offset_date` means
+    "after this", so a date cannot say where an oldest-first read starts or ends.
+    """
+
+    async def last_before(when: datetime) -> int:
+        async for raw in _client(ctx).iter_messages(peer, limit=1, offset_date=when):
+            return int(raw.id)
+        return 0
+
+    if since:
+        kwargs["min_id"] = max(kwargs.get("min_id") or 0, await last_before(since))
+    if until:
+        # `max_id` is exclusive.
+        ceiling = await last_before(until) + 1
+        kwargs["max_id"] = min(kwargs.get("max_id") or ceiling, ceiling)
 
 
 async def _scheduled_raw(ctx: OpContext, peer: Any, *, ids: list[int] | None = None) -> list[Any]:
@@ -872,20 +900,24 @@ async def list_messages(ctx: OpContext, req: ListReq) -> Page[Message]:
         kwargs["reply_to"] = req.topic
     if req.type:
         kwargs["filter"] = _filter(req.type)
-    when = req.date or req.until
+    # Read once: a relative date parsed again after the fetch is a later cutoff.
+    since, until = parse_dt(req.since), parse_dt(req.until)
+    when = parse_dt(req.date) or (None if req.reverse else until)
     if when:
-        kwargs["offset_date"] = parse_dt(when)
+        kwargs["offset_date"] = when
     if req.unread:
         kwargs["min_id"] = await _read_inbox_max(ctx, peer)
+    if req.reverse:
+        # `--date` says where to start; a `min_id` would win over it.
+        await _bound_by_id(ctx, peer, kwargs, since=None if req.date else since, until=until)
     if req.saved_peer is not None:
         # Saved Messages keeps one sub-dialog per origin; Telethon reaches it
         # through the same reply_to slot the forum topics use.
         kwargs["reply_to"] = _send.peer_id_of(await _send.resolve(ctx, req.saved_peer))
 
     items = await _fetch(ctx, peer, chat_id=chat_id, limit=limit, **kwargs)
-    if req.since:
-        floor = parse_dt(req.since)
-        cutoff = to_unix(floor) or 0
+    if since:
+        cutoff = to_unix(since) or 0
         items = [m for m in items if m.date_unix >= cutoff]
     if req.delivery:
         await _annotate_delivery(ctx, peer, items)
@@ -1119,12 +1151,16 @@ async def search(ctx: OpContext, req: SearchReq) -> Page[Message]:
         kwargs["from_user"] = await _send.resolve(ctx, req.from_user)
     if req.type:
         kwargs["filter"] = _filter(req.type)
-    if req.until:
-        kwargs["offset_date"] = parse_dt(req.until)
+    # Read once: a relative date parsed again after the fetch is a later cutoff.
+    since, until = parse_dt(req.since), parse_dt(req.until)
+    if until and not req.reverse:
+        kwargs["offset_date"] = until
     if req.min_id is not None:
         kwargs["min_id"] = req.min_id
     if req.max_id is not None:
         kwargs["max_id"] = req.max_id
+    if req.reverse:
+        await _bound_by_id(ctx, peer, kwargs, since=since, until=until)
     if req.topic is not None:
         kwargs["reply_to"] = req.topic
     if req.ids:
@@ -1134,8 +1170,8 @@ async def search(ctx: OpContext, req: SearchReq) -> Page[Message]:
 
     scan = req.scan if req.regex else limit
     items = await _fetch(ctx, peer, chat_id=chat_id, limit=scan, **kwargs)
-    if req.since:
-        cutoff = to_unix(parse_dt(req.since)) or 0
+    if since:
+        cutoff = to_unix(since) or 0
         items = [m for m in items if m.date_unix >= cutoff]
     if req.regex:
         items = _regex_filter(items, req.regex, limit)

@@ -75,7 +75,7 @@ tlgr poll create <CHAT> <QUESTION> [OPTION]... [OPTIONS]
 | `--explanation` | text |  | Quiz solution text. |
 | `--explanation-file` | path |  | Media on the solution. |
 | `--hide-results` | flag |  | Hide results until the poll closes. |
-| `--media` | text |  | Media attached to the poll. |
+| `--media` | path |  | Media attached to the poll. |
 | `--multiple` | flag |  | Allow multiple answers. |
 | `--no-revote` | flag |  | Disallow changing a vote. |
 | `--option-media` | text |  | Media on one answer. |

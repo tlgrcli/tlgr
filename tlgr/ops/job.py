@@ -917,7 +917,8 @@ class JobTestReq(Request):
         PeerRef | None, opt("--chat", metavar="CHAT", kind="peer", help="Restrict the replay.")
     ] = None
     from_file: Annotated[
-        str | None, opt("--from-file", metavar="PATH", help="Feed envelopes from NDJSON.")
+        str | None,
+        opt("--from-file", metavar="PATH", kind="path", help="Feed envelopes from NDJSON."),
     ] = None
     run_actions: Annotated[
         bool,

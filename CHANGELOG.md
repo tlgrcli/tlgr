@@ -207,6 +207,11 @@ codes documented in `AGENT.md` are the public API.
 
 ### Fixed
 
+- **Relative paths mean the directory you are in.** `--out`, `--file` and the
+  other path arguments went to the daemon as typed, and it looked for them in
+  its own working directory. The CLI now makes them absolute first. URLs,
+  inline JSON and `-` are sent as they are.
+
 - **`bot edit --remove-photo` removes the bot's photo.** It sent
   `photos.deletePhotos`, which only reaches the calling account's own photos,
   so the bot kept its photo and the command still reported success. It now

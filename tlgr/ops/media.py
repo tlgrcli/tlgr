@@ -1654,7 +1654,9 @@ class UploadReq(_send.SendOptions, kw_only=True):
     thumb: Annotated[
         str | None, opt("--thumb", metavar="PATH", help="Cover thumbnail; `auto` extracts a frame.")
     ] = None
-    cover: Annotated[str | None, opt("--cover", metavar="PATH", help="Video cover photo.")] = None
+    cover: Annotated[
+        str | None, opt("--cover", metavar="PATH", kind="path", help="Video cover photo.")
+    ] = None
     start_at: Annotated[
         int | None,
         opt("--start-at", metavar="SECONDS", kind="duration", help="Video start offset."),
@@ -2488,9 +2490,9 @@ class EditReq(Request):
     ttl: Annotated[
         int | None, opt("--ttl", metavar="SECONDS", kind="duration", help="Change the timer.")
     ] = None
-    cover: Annotated[str | None, opt("--cover", metavar="PATH", help="Change the video cover.")] = (
-        None
-    )
+    cover: Annotated[
+        str | None, opt("--cover", metavar="PATH", kind="path", help="Change the video cover.")
+    ] = None
     start_at: Annotated[
         int | None,
         opt("--start-at", metavar="SECONDS", kind="duration", help="Video start offset."),

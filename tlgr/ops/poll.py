@@ -297,7 +297,8 @@ class CreateReq(_send.SendOptions, kw_only=True):
         bool, opt("--hide-results", help="Hide results until the poll closes.")
     ] = False
     media: Annotated[
-        str | None, opt("--media", metavar="PATH|URL", help="Media attached to the poll.")
+        str | None,
+        opt("--media", metavar="PATH|URL", kind="path", help="Media attached to the poll."),
     ] = None
     option_media: Annotated[
         list[str], opt("--option-media", metavar="N=PATH", help="Media on one answer.")

@@ -320,7 +320,7 @@ tlgr story edit <CHAT> <ID> [OPTIONS]
 | `--area-venue-near` | text |  | Anchor point for the venue query. |
 | `--area-venue-pick` | int |  | Which venue result to use. |
 | `--area-weather` | text |  | Weather widget; `auto` resolves it. |
-| `--areas` | text |  | Media areas as the JSON `--areas-out` writes. |
+| `--areas` | path |  | Media areas as the JSON `--areas-out` writes. |
 | `--caption` | text |  | New caption. |
 | `--cover-ts` | number |  | New cover frame, without re-uploading. |
 | `--entities` | json |  | Explicit entities. |
@@ -645,7 +645,7 @@ tlgr story post [FILE]... [OPTIONS]
 | `--area-venue-near` | text |  | Anchor point for the venue query. |
 | `--area-venue-pick` | int |  | Which venue result to use. |
 | `--area-weather` | text |  | Weather widget; `auto` resolves it. |
-| `--areas` | text |  | Media areas as the JSON `--areas-out` writes. |
+| `--areas` | path |  | Media areas as the JSON `--areas-out` writes. |
 | `--as-message` | flag |  | Send the media to chats as ordinary messages instead. |
 | `--caption` | text |  | Story caption. |
 | `--cover-ts` | number |  | Video cover frame. |
